@@ -9,6 +9,10 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   build:
     runs-on: macos-15
@@ -25,15 +29,27 @@ jobs:
           set -o pipefail
           xcodebuild -project DrivePlayer.xcodeproj -scheme DrivePlayer \
             -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' \
-            -configuration Debug CODE_SIGNING_ALLOWED=NO build | tail -n 80
+            -configuration Debug CODE_SIGNING_ALLOWED=NO -derivedDataPath build build | tail -n 80
+
+      - name: Screenshot in the Simulator
+        run: |
+          UDID=$(xcrun simctl list devices available -j | python3 -c "import json,sys;d=json.load(sys.stdin)['devices'];print([x['udid'] for k,v in d.items() if 'iOS' in k for x in v if x['name'].startswith('iPhone 16')][0])")
+          xcrun simctl boot "$UDID"
+          xcrun simctl bootstatus "$UDID" -b
+          xcrun simctl install "$UDID" "build/Build/Products/Debug-iphonesimulator/Drive Player.app"
+          xcrun simctl launch "$UDID" app.oursblanc.driveplayer
+          sleep 8
+          mkdir -p docs
+          xcrun simctl io "$UDID" screenshot docs/screenshot.png
 
       - name: Commit the generated project so it opens straight in Xcode
         if: github.event_name == 'push'
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add -A DrivePlayer.xcodeproj DrivePlayer/Info.plist
+          git add -A DrivePlayer.xcodeproj DrivePlayer/Info.plist docs
           if ! git diff --cached --quiet; then
             git commit -m "Regenerate Xcode project [skip ci]"
+            git pull --rebase -q origin main
             git push
           fi
