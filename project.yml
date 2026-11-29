@@ -10,8 +10,8 @@ settings:
     CURRENT_PROJECT_VERSION: "1"
     SWIFT_VERSION: "5.0"
     # Google OAuth "iOS" client. The reversed form is the redirect URL scheme.
-    GOOGLE_CLIENT_ID: 000000000000-placeholder.apps.googleusercontent.com
-    GOOGLE_REVERSED_CLIENT_ID: com.googleusercontent.apps.000000000000-placeholder
+    GOOGLE_CLIENT_ID: 131402968069-lto9t5ej753bqipmflv9r71rtrs6d7ts.apps.googleusercontent.com
+    GOOGLE_REVERSED_CLIENT_ID: com.googleusercontent.apps.131402968069-lto9t5ej753bqipmflv9r71rtrs6d7ts
 targets:
   DrivePlayer:
     type: application
