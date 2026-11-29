@@ -1,0 +1,429 @@
+import SwiftUI
+
+enum Dot: Equatable { case none, saved, pending }
+
+struct Row: Identifiable {
+    var id: String
+    var text: String
+    var detail: String? = nil
+    var artKey: String? = nil
+    var chevron = false
+    var dot: Dot = .none
+    var dim = false
+    /// Tracks this row stands for: enables the hold-centre options menu.
+    var tracks: (() -> [Track])? = nil
+    var action: (() -> Void)? = nil
+}
+
+struct Page: Identifiable {
+    enum Kind { case list, nowPlaying }
+    let id = UUID()
+    var title: String
+    var kind: Kind = .list
+    var tall = false
+    var build: () -> [Row] = { [] }
+    var sel = 0
+    var top = 0
+}
+
+/// iPod-style page stack driven only by the click wheel.
+@MainActor
+final class Nav: ObservableObject {
+    @Published private(set) var stack: [Page] = []
+    @Published private(set) var forward = true
+    @Published var nowPlayingMode = 0 // 0 volume, 1 scrub
+    @Published var banner: String?
+    @Published var volumeShownUntil = Date.distantPast
+    @Published private(set) var settingsRev = 0
+
+    var visibleRows = 8
+    private var cache: [UUID: (Int, [Row])] = [:]
+
+    private let lib = Library.shared
+    private let player = Player.shared
+    private let dl = Downloads.shared
+
+    init() { stack = [rootPage()] }
+
+    var current: Page { stack[stack.count - 1] }
+
+    // MARK: rows
+
+    private var changeKey: Int {
+        var h = Hasher()
+        h.combine(lib.revision); h.combine(lib.busy); h.combine(lib.status)
+        h.combine(dl.saved.count); h.combine(dl.queue.count)
+        for (k, v) in dl.active { h.combine(k); h.combine(Int(v * 20)) }
+        h.combine(player.current?.id); h.combine(settingsRev); h.combine(player.shuffle); h.combine(player.repeatMode)
+        h.combine(Auth.shared.isSignedIn)
+        return h.finalize()
+    }
+
+    func rows(_ p: Page) -> [Row] {
+        let key = changeKey
+        if let c = cache[p.id], c.0 == key { return c.1 }
+        let r = p.build()
+        cache[p.id] = (key, r)
+        return r
+    }
+
+    // MARK: stack
+
+    func push(_ p: Page) {
+        forward = true
+        withAnimation(.easeInOut(duration: 0.22)) { stack.append(p) }
+    }
+
+    func pop() {
+        guard stack.count > 1 else { return }
+        forward = false
+        withAnimation(.easeInOut(duration: 0.22)) { _ = stack.popLast() }
+        cache = cache.filter { k, _ in stack.contains { $0.id == k } }
+        clampSelection()
+    }
+
+    func popToRoot() {
+        guard stack.count > 1 else { return }
+        forward = false
+        withAnimation(.easeInOut(duration: 0.22)) { stack = [stack[0]] }
+        clampSelection()
+    }
+
+    func showNowPlaying() {
+        guard player.current != nil else { return }
+        if current.kind == .nowPlaying { return }
+        nowPlayingMode = 0
+        push(Page(title: "Now Playing", kind: .nowPlaying))
+    }
+
+    private func clampSelection() {
+        var p = stack[stack.count - 1]
+        let n = rows(p).count
+        p.sel = max(0, min(p.sel, n - 1))
+        p.top = max(0, min(p.top, max(0, n - visibleRows)))
+        stack[stack.count - 1] = p
+    }
+
+    func flash(_ s: String) {
+        banner = s
+        Task { try? await Task.sleep(nanoseconds: 2_500_000_000); if banner == s { banner = nil } }
+    }
+
+    // MARK: wheel
+
+    func scroll(_ steps: Int) {
+        guard steps != 0 else { return }
+        if current.kind == .nowPlaying {
+            Feedback.shared.tick()
+            if nowPlayingMode == 0 { Volume.shared.step(steps); volumeShownUntil = Date().addingTimeInterval(1.5) } else { player.seek(by: Double(steps) * 2) }
+            return
+        }
+        var p = current
+        let n = rows(p).count
+        guard n > 0 else { return }
+        let s = max(0, min(n - 1, p.sel + steps))
+        guard s != p.sel else { return }
+        p.sel = s
+        if s < p.top { p.top = s }
+        if s >= p.top + visibleRows { p.top = s - visibleRows + 1 }
+        Feedback.shared.tick()
+        withAnimation(.easeOut(duration: 0.08)) { stack[stack.count - 1] = p }
+    }
+
+    func select() {
+        Feedback.shared.click()
+        if current.kind == .nowPlaying { nowPlayingMode = (nowPlayingMode + 1) % 2; return }
+        let r = rows(current)
+        guard r.indices.contains(current.sel) else { return }
+        r[current.sel].action?()
+    }
+
+    func holdCenter() {
+        Feedback.shared.click()
+        if current.kind == .nowPlaying {
+            if let t = player.current { push(optionsPage(title: t.displayTitle, tracks: { [t] })) }
+            return
+        }
+        let r = rows(current)
+        guard r.indices.contains(current.sel), let tracks = r[current.sel].tracks else { return }
+        push(optionsPage(title: r[current.sel].text, tracks: tracks))
+    }
+
+    func menu() { Feedback.shared.click(); pop() }
+    func holdMenu() { Feedback.shared.click(); popToRoot() }
+    func playPause() {
+        Feedback.shared.click()
+        if player.current == nil { return }
+        player.toggle()
+    }
+    func nextTrack() { Feedback.shared.click(); player.next() }
+    func previousTrack() { Feedback.shared.click(); player.previous() }
+    func seekHold(_ dir: Int) { player.seek(by: Double(dir) * 5) }
+
+    // MARK: actions
+
+    private func play(_ tracks: [Track], _ i: Int = 0, shuffled: Bool = false) {
+        guard !tracks.isEmpty else { return }
+        player.play(tracks, at: i, shuffled: shuffled)
+        showNowPlaying()
+    }
+
+    private func dot(_ t: Track) -> Dot {
+        switch dl.state(t.id) {
+        case .saved: return .saved
+        case .queued, .downloading: return .pending
+        case .none: return .none
+        }
+    }
+
+    private func songRows(_ tracks: [Track], detail: (Track) -> String? = { $0.displayArtist }, prefix: String = "s") -> [Row] {
+        tracks.enumerated().map { i, t in
+            Row(id: "\(prefix)\(t.id)", text: t.displayTitle, detail: detail(t), dot: dot(t),
+                tracks: { [t] }, action: { [self] in self.play(tracks, i) })
+        }
+    }
+
+    private func albumRows(_ albums: [Album], showArtist: Bool = true) -> [Row] {
+        albums.map { a in
+            Row(id: "a" + a.id, text: a.title, detail: showArtist ? a.artist : "\(a.tracks.count) songs", artKey: a.id,
+                chevron: true, tracks: { a.tracks },
+                action: { [self] in self.push(self.albumPage(a)) })
+        }
+    }
+
+    // MARK: pages
+
+    private func rootPage() -> Page {
+        Page(title: "Music") { [self] in
+            var r: [Row] = []
+            if player.current != nil {
+                r.append(Row(id: "np", text: "Now Playing", chevron: true, action: { [self] in self.showNowPlaying() }))
+            }
+            guard Auth.shared.isSignedIn else {
+                r.append(Row(id: "signin", text: "Sign in with Google", chevron: true, action: { [self] in self.signIn() }))
+                r.append(Row(id: "settings", text: "Settings", chevron: true, action: { [self] in self.push(self.settingsPage()) }))
+                return r
+            }
+            r += [
+                Row(id: "playlists", text: "Playlists", chevron: true, action: { [self] in self.push(self.playlistsPage()) }),
+                Row(id: "artists", text: "Artists", chevron: true, action: { [self] in self.push(self.artistsPage()) }),
+                Row(id: "albums", text: "Albums", chevron: true, action: { [self] in
+                    self.push(Page(title: "Albums", tall: true) { [self] in self.albumRows(self.lib.albums) }) }),
+                Row(id: "songs", text: "Songs", chevron: true, action: { [self] in
+                    self.push(Page(title: "Songs") { [self] in self.songRows(self.lib.songs) }) }),
+                Row(id: "genres", text: "Genres", chevron: true, action: { [self] in self.push(self.genresPage()) }),
+                Row(id: "folders", text: "Folders", chevron: true, action: { [self] in self.push(self.folderPage(nil, "Folders")) }),
+                Row(id: "downloaded", text: "Downloaded", chevron: true, action: { [self] in self.push(self.downloadedPage()) }),
+                Row(id: "shuffle", text: "Shuffle Songs", action: { [self] in self.play(self.lib.songs, shuffled: true) }),
+                Row(id: "settings", text: "Settings", chevron: true, action: { [self] in self.push(self.settingsPage()) }),
+            ]
+            if lib.busy || !lib.status.isEmpty {
+                r.append(Row(id: "status", text: lib.status.isEmpty ? "Updating library…" : lib.status, dim: true))
+            } else if lib.tracks.isEmpty {
+                r.append(Row(id: "status", text: "No music found yet", dim: true))
+            }
+            return r
+        }
+    }
+
+    private func playlistsPage() -> Page {
+        Page(title: "Playlists") { [self] in
+            let otg = OnTheGo.tracks()
+            let recent = Array(lib.tracks.sorted { ($0.modified ?? "") > ($1.modified ?? "") }.prefix(100))
+            return [
+                Row(id: "otg", text: "On-The-Go", detail: "\(otg.count)", chevron: true, tracks: { OnTheGo.tracks() },
+                    action: { [self] in self.push(Page(title: "On-The-Go") { [self] in
+                        let t = OnTheGo.tracks()
+                        var r = self.songRows(t)
+                        if !t.isEmpty { r.append(Row(id: "clear", text: "Clear Playlist", action: { [self] in OnTheGo.clear(); self.settingsRev += 1; self.pop() })) }
+                        if t.isEmpty { r.append(Row(id: "empty", text: "Hold the centre button on a song to add it", dim: true)) }
+                        return r
+                    }) }),
+                Row(id: "recent", text: "Recently Added", chevron: true, tracks: { recent },
+                    action: { [self] in self.push(Page(title: "Recently Added") { [self] in self.songRows(recent) }) }),
+            ]
+        }
+    }
+
+    private func artistsPage() -> Page {
+        Page(title: "Artists") { [self] in
+            lib.artists.map { a in
+                Row(id: "ar" + a.name, text: a.name, chevron: true, tracks: { a.tracks }, action: { [self] in
+                    self.push(Page(title: a.name, tall: true) { [self] in
+                        let cur = self.lib.artists.first { $0.name == a.name } ?? a
+                        var r = [Row(id: "all", text: "All Songs", detail: "\(cur.tracks.count)", chevron: true, tracks: { cur.tracks },
+                                     action: { [self] in self.push(Page(title: a.name) { [self] in self.songRows(cur.tracks, detail: { $0.album }) }) })]
+                        r += self.albumRows(cur.albums, showArtist: false)
+                        return r
+                    })
+                })
+            }
+        }
+    }
+
+    private func albumPage(_ a: Album) -> Page {
+        Page(title: a.title) { [self] in
+            let cur = self.lib.albums.first { $0.id == a.id } ?? a
+            return self.songRows(cur.tracks, detail: { $0.track > 0 ? "\($0.track)" : nil })
+        }
+    }
+
+    private func genresPage() -> Page {
+        Page(title: "Genres") { [self] in
+            let g = lib.genres
+            if g.isEmpty { return [Row(id: "none", text: "No genres in your tags", dim: true)] }
+            return g.map { name, tracks in
+                Row(id: "g" + name, text: name, detail: "\(tracks.count)", chevron: true, tracks: { tracks },
+                    action: { [self] in self.push(Page(title: name) { [self] in self.songRows(tracks) }) })
+            }
+        }
+    }
+
+    private func folderPage(_ id: String?, _ title: String) -> Page {
+        Page(title: title) { [self] in
+            let c = lib.folderContents(id)
+            let folders = c.folders.map { f in
+                Row(id: "f" + f.id, text: f.name, chevron: true,
+                    tracks: { [self] in self.allTracks(in: f.id) },
+                    action: { [self] in self.push(self.folderPage(f.id, f.name)) })
+            }
+            return folders + songRows(c.tracks, detail: { _ in nil })
+        }
+    }
+
+    private func allTracks(in folder: String) -> [Track] {
+        var ids: Set<String> = [folder]
+        var changed = true
+        while changed {
+            changed = false
+            for f in lib.folders.values where !ids.contains(f.id) && (f.parent.map({ ids.contains($0) }) ?? false) { ids.insert(f.id); changed = true }
+        }
+        return lib.tracks.filter { $0.parent.map { ids.contains($0) } == true }
+            .sorted { ($0.parent ?? "", $0.disc, $0.track, $0.displayTitle) < ($1.parent ?? "", $1.disc, $1.track, $1.displayTitle) }
+    }
+
+    private func downloadedPage() -> Page {
+        Page(title: "Downloaded") { [self] in
+            let saved = lib.songs.filter { dl.saved.contains($0.id) }
+            let albums = lib.albums.compactMap { a -> Album? in
+                let t = a.tracks.filter { dl.saved.contains($0.id) }
+                return t.isEmpty ? nil : Album(id: a.id, title: a.title, artist: a.artist, tracks: t)
+            }
+            var r = [
+                Row(id: "dalbums", text: "Albums", detail: "\(albums.count)", chevron: true, action: { [self] in
+                    self.push(Page(title: "Downloaded", tall: true) { [self] in
+                        self.lib.albums.compactMap { a -> Album? in
+                            let t = a.tracks.filter { self.dl.saved.contains($0.id) }
+                            return t.isEmpty ? nil : Album(id: a.id, title: a.title, artist: a.artist, tracks: t)
+                        }.map { a in
+                            Row(id: "da" + a.id, text: a.title, detail: a.artist, artKey: a.id, chevron: true, tracks: { a.tracks },
+                                action: { [self] in self.push(Page(title: a.title) { [self] in self.songRows(a.tracks) }) })
+                        }
+                    }) }),
+                Row(id: "dsongs", text: "Songs", detail: "\(saved.count)", chevron: true, tracks: { saved }, action: { [self] in
+                    self.push(Page(title: "Downloaded") { [self] in self.songRows(self.lib.songs.filter { self.dl.saved.contains($0.id) }) }) }),
+            ]
+            if dl.pendingCount > 0 {
+                let pct = dl.active.values.first.map { " · \(Int($0 * 100))%" } ?? ""
+                r.append(Row(id: "dpending", text: "Downloading…", detail: "\(dl.pendingCount) left\(pct)", dot: .pending))
+                r.append(Row(id: "dcancel", text: "Cancel Downloads", action: { [self] in self.dl.cancelAll() }))
+            }
+            if saved.isEmpty && dl.pendingCount == 0 {
+                r.append(Row(id: "dhint", text: "Hold the centre button to download", dim: true))
+            }
+            return r
+        }
+    }
+
+    private func optionsPage(title: String, tracks: @escaping () -> [Track]) -> Page {
+        Page(title: title) { [self] in
+            let t = tracks()
+            let notSaved = t.filter { !self.dl.saved.contains($0.id) }
+            var r = [
+                Row(id: "oplay", text: "Play", action: { [self] in self.pop(); self.play(t) }),
+                Row(id: "oshuffle", text: "Shuffle", action: { [self] in self.pop(); self.play(t, shuffled: true) }),
+                Row(id: "ootg", text: "Add to On-The-Go", action: { [self] in
+                    OnTheGo.add(t); self.settingsRev += 1; self.pop(); self.flash("Added to On-The-Go") }),
+            ]
+            if !notSaved.isEmpty {
+                r.append(Row(id: "odl", text: t.count == 1 ? "Download" : "Download (\(notSaved.count))", action: { [self] in
+                    self.dl.enqueue(notSaved); self.pop(); self.flash("Downloading \(notSaved.count) song\(notSaved.count == 1 ? "" : "s")") }))
+            }
+            if notSaved.count < t.count {
+                r.append(Row(id: "orm", text: "Remove Download", action: { [self] in
+                    self.dl.remove(t); self.pop(); self.flash("Removed from this iPhone") }))
+            }
+            r.append(Row(id: "ocancel", text: "Cancel", action: { [self] in self.pop() }))
+            return r
+        }
+    }
+
+    private func settingsPage() -> Page {
+        Page(title: "Settings") { [self] in
+            let fb = Feedback.shared
+            let repeatNames = ["Off", "One", "All"]
+            var r: [Row] = []
+            if Auth.shared.isSignedIn {
+                r.append(Row(id: "acct", text: "Account", detail: Auth.shared.account))
+                let when = lib.lastSync.map { RelativeDateTimeFormatter().localizedString(for: $0, relativeTo: Date()) } ?? "never"
+                r.append(Row(id: "sync", text: "Update Library", detail: lib.busy ? "Working…" : when,
+                             action: { [self] in self.lib.sync(); self.flash("Updating library…") }))
+            }
+            r += [
+                Row(id: "shuf", text: "Shuffle", detail: player.shuffle ? "On" : "Off", action: { [self] in self.player.shuffle.toggle() }),
+                Row(id: "rep", text: "Repeat", detail: repeatNames[player.repeatMode], action: { [self] in self.player.repeatMode = (self.player.repeatMode + 1) % 3 }),
+                Row(id: "click", text: "Clicker", detail: fb.clicker ? "On" : "Off", action: { [self] in fb.clicker.toggle(); self.settingsRev += 1 }),
+                Row(id: "hapt", text: "Haptics", detail: fb.haptics ? "On" : "Off", action: { [self] in fb.haptics.toggle(); self.settingsRev += 1 }),
+            ]
+            if !dl.saved.isEmpty {
+                r.append(Row(id: "rmall", text: "Remove All Downloads", detail: "\(dl.saved.count) songs", action: { [self] in
+                    self.dl.remove(self.lib.tracks.filter { self.dl.saved.contains($0.id) }); self.flash("Downloads removed") }))
+            }
+            if Auth.shared.isSignedIn {
+                r.append(Row(id: "signout", text: "Sign Out", action: { [self] in self.signOut() }))
+            }
+            let v = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
+            r.append(Row(id: "about", text: "Drive Player", detail: "v\(v) · ours blanc", dim: true))
+            return r
+        }
+    }
+
+    // MARK: account
+
+    private func signIn() {
+        Task {
+            do {
+                try await Auth.shared.signIn()
+                settingsRev += 1
+                stack = [rootPage()]
+                lib.sync()
+            } catch AuthError.cancelled {
+            } catch {
+                flash(error.localizedDescription)
+            }
+        }
+    }
+
+    private func signOut() {
+        Task {
+            await Auth.shared.signOut()
+            player.stop()
+            lib.reset()
+            settingsRev += 1
+            stack = [rootPage()]
+        }
+    }
+}
+
+/// The On-The-Go playlist (track ids in UserDefaults).
+enum OnTheGo {
+    @MainActor static func tracks() -> [Track] {
+        (UserDefaults.standard.stringArray(forKey: "otg") ?? []).compactMap { Library.shared.track($0) }
+    }
+    static func add(_ t: [Track]) {
+        var ids = UserDefaults.standard.stringArray(forKey: "otg") ?? []
+        for x in t where !ids.contains(x.id) { ids.append(x.id) }
+        UserDefaults.standard.set(ids, forKey: "otg")
+    }
+    static func clear() { UserDefaults.standard.removeObject(forKey: "otg") }
+}
