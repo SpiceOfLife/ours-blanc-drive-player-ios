@@ -17,6 +17,7 @@
 		7D14BF8A2E81C343A0914BB8 /* ScreenView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 572501B933B43CF9AFE8A7EB /* ScreenView.swift */; };
 		9BFE36C0C0546238D22B0885 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 521E1280C72CDC0EA83B4DCC /* Assets.xcassets */; };
 		A36D6BE615A47FF77B1624FE /* Tags.swift in Sources */ = {isa = PBXBuildFile; fileRef = D2D9B658C47F9DEA0104628C /* Tags.swift */; };
+		B81EE3E1D337B6D66DA1C7D4 /* FolderPicker.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8D3872BC3732F492CFCCBDC0 /* FolderPicker.swift */; };
 		BD82DC52CD457AD81352BBD8 /* Drive.swift in Sources */ = {isa = PBXBuildFile; fileRef = 168AF3B9156371614E2A6595 /* Drive.swift */; };
 		C611B8C1EADA970463E5FB3E /* Auth.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7E1D13EB7F6E18BBDDFD8DA8 /* Auth.swift */; };
 		D445A27A10AD83F30CD20F3A /* NowPlayingView.swift in Sources */ = {isa = PBXBuildFile; fileRef = DD6F5DF262A8E4D46B0CE5B3 /* NowPlayingView.swift */; };
@@ -40,6 +41,7 @@
 		7E1D13EB7F6E18BBDDFD8DA8 /* Auth.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Auth.swift; sourceTree = "<group>"; };
 		82610F1EF9174E91FFC56B3A /* Theme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Theme.swift; sourceTree = "<group>"; };
 		89EB79E492588759CFA1AE70 /* Nav.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Nav.swift; sourceTree = "<group>"; };
+		8D3872BC3732F492CFCCBDC0 /* FolderPicker.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FolderPicker.swift; sourceTree = "<group>"; };
 		9AEA5C936AD1C7249D103B40 /* DriveResourceLoader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DriveResourceLoader.swift; sourceTree = "<group>"; };
 		9D64DF6DC62820FE89ABC8B2 /* Volume.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Volume.swift; sourceTree = "<group>"; };
 		CA10B7488802C15A6B135341 /* ArtStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ArtStore.swift; sourceTree = "<group>"; };
@@ -70,6 +72,7 @@
 			isa = PBXGroup;
 			children = (
 				636CD39FC4651184164C233E /* Feedback.swift */,
+				8D3872BC3732F492CFCCBDC0 /* FolderPicker.swift */,
 				89EB79E492588759CFA1AE70 /* Nav.swift */,
 				DD6F5DF262A8E4D46B0CE5B3 /* NowPlayingView.swift */,
 				572501B933B43CF9AFE8A7EB /* ScreenView.swift */,
@@ -208,6 +211,7 @@
 				6737004545B76F01A71FF319 /* DrivePlayerApp.swift in Sources */,
 				F497E0E3EE6B170F130A8DE5 /* DriveResourceLoader.swift in Sources */,
 				4DBC82349B23162A1FF199C5 /* Feedback.swift in Sources */,
+				B81EE3E1D337B6D66DA1C7D4 /* FolderPicker.swift in Sources */,
 				D6B7E0A346F06E98683AFE77 /* Library.swift in Sources */,
 				126E58CBC69D4431A69845DF /* Nav.swift in Sources */,
 				D445A27A10AD83F30CD20F3A /* NowPlayingView.swift in Sources */,
