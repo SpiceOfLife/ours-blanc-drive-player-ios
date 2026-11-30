@@ -127,10 +127,10 @@ enum AudioTap {
                 guard let buf = abl.first, let data = buf.mData else { return }
                 a.feed(data.assumingMemoryBound(to: Float.self), count: Int(framesOut.pointee), stride: stride)
             })
-        var tap: Unmanaged<MTAudioProcessingTap>?
+        var tap: MTAudioProcessingTap? // Xcode 26 SDK: the out-parameter is no longer Unmanaged
         guard MTAudioProcessingTapCreate(kCFAllocatorDefault, &callbacks, kMTAudioProcessingTapCreationFlag_PostEffects, &tap) == noErr else {
             return nil
         }
-        return tap?.takeRetainedValue()
+        return tap
     }
 }
