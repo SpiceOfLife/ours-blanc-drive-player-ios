@@ -15,11 +15,21 @@ final class Downloads: ObservableObject {
     private let maxParallel = 2
 
     init() {
-        let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
-        dir = docs.appendingPathComponent("Music")
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        // Downloads live in Application Support; Documents is left for the user's own music (visible in Files).
+        let fm = FileManager.default
+        let docs = fm.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        let support = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        dir = support.appendingPathComponent("Downloads")
+        indexURL = support.appendingPathComponent("downloads.json")
+        try? fm.createDirectory(at: support, withIntermediateDirectories: true)
+        let oldDir = docs.appendingPathComponent("Music"), oldIndex = docs.appendingPathComponent("downloads.json")
+        if fm.fileExists(atPath: oldIndex.path), !fm.fileExists(atPath: dir.path) { // migrate from 0.1.0
+            try? fm.moveItem(at: oldDir, to: dir)
+            try? fm.moveItem(at: oldIndex, to: indexURL)
+        }
+        try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        try? fm.createDirectory(at: docs.appendingPathComponent("Music"), withIntermediateDirectories: true)
         var u = dir; var rv = URLResourceValues(); rv.isExcludedFromBackup = true; try? u.setResourceValues(rv)
-        indexURL = docs.appendingPathComponent("downloads.json")
         let cfg = URLSessionConfiguration.default
         cfg.timeoutIntervalForRequest = 60
         session = URLSession(configuration: cfg)

@@ -195,6 +195,111 @@ final class Library: ObservableObject {
                 direct.sorted { ($0.track, $0.displayTitle) < ($1.track, $1.displayTitle) })
     }
 
+    // MARK: Google Drive on/off
+
+    var driveOff: Bool { UserDefaults.standard.bool(forKey: "driveOff") }
+
+    func setDriveOff() {
+        let d = UserDefaults.standard
+        d.set(true, forKey: "driveOff"); d.removeObject(forKey: "musicFolderID"); d.set("Off", forKey: "musicFolderName")
+        d.set(true, forKey: "musicFolderChosen")
+        restart()
+    }
+
+    // MARK: folder on this iPhone
+
+    nonisolated static var documentsDir: URL { FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0] }
+    var localFolderName: String? { UserDefaults.standard.string(forKey: "localFolderName") }
+    var hasLocalFolder: Bool { localFolderName != nil }
+    private var localRoot: URL?
+    private var localScoped = false
+
+    /// The chosen local folder, with its security-scoped access opened (kept open while the app runs).
+    func resolveLocalRoot() -> URL? {
+        if let r = localRoot { return r }
+        let d = UserDefaults.standard
+        guard hasLocalFolder else { return nil }
+        if d.bool(forKey: "localUsesDocuments") { localRoot = Self.documentsDir; return localRoot }
+        guard let data = d.data(forKey: "localFolderBookmark") else { return nil }
+        var stale = false
+        guard let url = try? URL(resolvingBookmarkData: data, bookmarkDataIsStale: &stale) else { return nil }
+        localScoped = url.startAccessingSecurityScopedResource()
+        if stale, let fresh = try? url.bookmarkData() { d.set(fresh, forKey: "localFolderBookmark") }
+        localRoot = url
+        return url
+    }
+
+    /// `url` nil + `useDocuments` false = stop using a local folder.
+    func setLocalFolder(_ url: URL?, name: String?, useDocuments: Bool = false) {
+        if localScoped { localRoot?.stopAccessingSecurityScopedResource() }
+        localRoot = nil; localScoped = false
+        let d = UserDefaults.standard
+        if let url, !useDocuments {
+            let ok = url.startAccessingSecurityScopedResource()
+            d.set(try? url.bookmarkData(), forKey: "localFolderBookmark")
+            if ok { url.stopAccessingSecurityScopedResource() }
+        } else {
+            d.removeObject(forKey: "localFolderBookmark")
+        }
+        d.set(useDocuments, forKey: "localUsesDocuments")
+        d.set((url != nil || useDocuments) ? name : nil, forKey: "localFolderName")
+        d.set(true, forKey: "musicFolderChosen")
+        restart()
+    }
+
+    func localURL(_ t: Track) -> URL? {
+        guard t.id.hasPrefix("L:"), let root = resolveLocalRoot() else { return nil }
+        return root.appendingPathComponent(String(t.id.dropFirst(2)))
+    }
+
+    private func restart() {
+        syncTask?.cancel()
+        syncTask = nil
+        busy = false
+        tracks = []; folders = [:]; covers = [:]; lastSync = nil
+        rebuildGen += 1
+        rebuild(); save()
+        sync()
+    }
+
+    nonisolated static func readRange(_ url: URL, _ from: Int, _ to: Int) throws -> Data {
+        let h = try FileHandle(forReadingFrom: url)
+        defer { try? h.close() }
+        try h.seek(toOffset: UInt64(from))
+        return try h.read(upToCount: to - from + 1) ?? Data()
+    }
+
+    nonisolated static func scanLocal(root: URL, name: String) -> (folders: [String: Folder], tracks: [Track], covers: [String: String]) {
+        let audio: Set<String> = ["mp3", "m4a", "m4b", "aac", "flac", "wav", "aif", "aiff", "caf", "alac"]
+        var folders: [String: Folder] = ["L:": Folder(id: "L:", name: name, parent: nil)]
+        var tracks: [Track] = [], covers: [String: String] = [:]
+        let keys: [URLResourceKey] = [.isDirectoryKey, .fileSizeKey, .contentModificationDateKey]
+        guard let en = FileManager.default.enumerator(at: root, includingPropertiesForKeys: keys, options: [.skipsHiddenFiles, .skipsPackageDescendants]) else {
+            return (folders, tracks, covers)
+        }
+        let base = root.standardizedFileURL.path
+        let iso = ISO8601DateFormatter()
+        for case let url as URL in en {
+            var rel = String(url.standardizedFileURL.path.dropFirst(base.count))
+            while rel.hasPrefix("/") { rel.removeFirst() }
+            let parentID = "L:" + (rel as NSString).deletingLastPathComponent
+            let v = try? url.resourceValues(forKeys: Set(keys))
+            if v?.isDirectory == true {
+                folders["L:" + rel] = Folder(id: "L:" + rel, name: url.lastPathComponent, parent: parentID)
+                continue
+            }
+            let ext = url.pathExtension.lowercased()
+            if audio.contains(ext) {
+                tracks.append(Track(id: "L:" + rel, name: url.lastPathComponent, mime: "audio/" + ext, size: v?.fileSize ?? 0,
+                                    parent: parentID, modified: v?.contentModificationDate.map { iso.string(from: $0) }))
+            } else if ["jpg", "jpeg", "png"].contains(ext), covers[parentID] == nil {
+                let n = url.deletingPathExtension().lastPathComponent.lowercased()
+                if n.contains("cover") || n.contains("folder") || n.contains("front") || n.contains("album") { covers[parentID] = "file:" + rel }
+            }
+        }
+        return (folders, tracks, covers)
+    }
+
     // MARK: sync
 
     // MARK: music folder
@@ -207,13 +312,8 @@ final class Library: ObservableObject {
     func setMusicFolder(id: String?, name: String?) {
         let d = UserDefaults.standard
         d.set(id, forKey: "musicFolderID"); d.set(name, forKey: "musicFolderName"); d.set(true, forKey: "musicFolderChosen")
-        syncTask?.cancel()
-        syncTask = nil
-        busy = false
-        tracks = []; folders = [:]; covers = [:]; lastSync = nil
-        rebuildGen += 1
-        rebuild(); save()
-        sync()
+        d.set(false, forKey: "driveOff")
+        restart()
     }
 
     // MARK: sync
@@ -221,7 +321,7 @@ final class Library: ObservableObject {
     private var syncTask: Task<Void, Never>?
 
     func sync() {
-        guard !busy, Auth.shared.isSignedIn else { return }
+        guard !busy, Auth.shared.isSignedIn || hasLocalFolder else { return }
         busy = true
         syncTask = Task {
             do {
@@ -246,6 +346,32 @@ final class Library: ObservableObject {
     }
 
     private func runSync() async throws {
+        let old = byID
+        var newFolders: [String: Folder] = [:], found: [Track] = [], newCovers: [String: String] = [:]
+        if Auth.shared.isSignedIn && !driveOff {
+            (newFolders, found, newCovers) = try await driveSync(old: old)
+        }
+        if let root = resolveLocalRoot() {
+            setStatus("Reading this iPhone…", force: true)
+            let name = localFolderName ?? "iPhone"
+            let local = await Task.detached(priority: .utility) { Library.scanLocal(root: root, name: name) }.value
+            newFolders.merge(local.folders) { a, _ in a }
+            newCovers.merge(local.covers) { a, _ in a }
+            for var t in local.tracks {
+                if let o = old[t.id], o.modified == t.modified { t = o }
+                found.append(t)
+            }
+        }
+        try Task.checkCancellation()
+        folders = newFolders
+        tracks = found
+        covers = newCovers
+        lastSync = Date()
+        await rebuildAsync()
+        save()
+    }
+
+    private func driveSync(old: [String: Track]) async throws -> ([String: Folder], [Track], [String: String]) {
         setStatus("Reading folders…", force: true)
         var newFolders: [String: Folder] = [:]
         var scopes: [String] = [""] // extra query clauses; "" = whole Drive
@@ -278,7 +404,6 @@ final class Library: ObservableObject {
         setStatus("Finding music…", force: true)
         var found: [Track] = []
         var seen = Set<String>()
-        let old = byID
         for scope in scopes {
             try Task.checkCancellation()
             try await Drive.listAll(q: "mimeType contains 'audio/' and trashed = false" + scope,
@@ -303,13 +428,7 @@ final class Library: ObservableObject {
                 for f in page { if let p = f.parents?.first, newCovers[p] == nil { newCovers[p] = f.id } }
             }
         }
-        try Task.checkCancellation()
-        folders = newFolders
-        tracks = found
-        covers = newCovers
-        lastSync = Date()
-        await rebuildAsync()
-        save()
+        return (newFolders, found, newCovers)
     }
 
     private func scanTags() async {
@@ -320,9 +439,17 @@ final class Library: ObservableObject {
         var lastApply = Date()
         await withTaskGroup(of: (String, Tags?, Bool).self) { group in
             var next = 0
+            let localRoot = resolveLocalRoot()
             let work: @Sendable (Track) async -> (String, Tags?, Bool) = { t in
                 do {
-                    var tags = try await TagReader.read(size: t.size) { from, to in try await Drive.range(t.id, from: from, to: to) }
+                    var tags: Tags?
+                    if t.id.hasPrefix("L:") {
+                        guard let root = localRoot else { return (t.id, nil, false) }
+                        let url = root.appendingPathComponent(String(t.id.dropFirst(2)))
+                        tags = try await TagReader.read(size: t.size) { from, to in try Library.readRange(url, from, to) }
+                    } else {
+                        tags = try await TagReader.read(size: t.size) { from, to in try await Drive.range(t.id, from: from, to: to) }
+                    }
                     // decode + resize artwork here, off the main thread
                     if let art = tags?.art {
                         var probe = t
@@ -372,7 +499,13 @@ final class Library: ObservableObject {
         for album in albums where !ArtStore.shared.has(album.id) {
             if Task.isCancelled { return }
             guard let parent = album.tracks.first?.parent, let img = covers[parent] else { continue }
-            if let data = try? await Drive.get(Drive.mediaURL(img)) {
+            let data: Data?
+            if img.hasPrefix("file:") {
+                data = resolveLocalRoot().flatMap { try? Data(contentsOf: $0.appendingPathComponent(String(img.dropFirst(5)))) }
+            } else {
+                data = try? await Drive.get(Drive.mediaURL(img))
+            }
+            if let data {
                 let key = album.id
                 await Task.detached(priority: .utility) { ArtStore.shared.store(data, for: key) }.value
                 revision += 1

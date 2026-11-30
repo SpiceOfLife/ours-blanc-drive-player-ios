@@ -107,6 +107,27 @@ final class Player: ObservableObject {
 
     func seek(by d: Double) { seek(to: position + d) }
 
+    @Published private(set) var scrubbing = false
+    private var scrubTask: Task<Void, Never>?
+
+    /// Wheel scrubbing: the playhead follows the wheel at once; the actual seek happens when the wheel pauses,
+    /// so fast turning doesn't queue up dozens of seeks (which made streaming stutter).
+    func scrub(steps: Int) {
+        guard current != nil, duration > 0 else { return }
+        let step = max(1, min(10, duration / 120)) // ~2 turns across the whole song
+        position = max(0, min(duration - 0.5, position + Double(steps) * step))
+        scrubbing = true
+        scrubTask?.cancel()
+        scrubTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 220_000_000)
+            guard let self, !Task.isCancelled else { return }
+            let target = self.position
+            await self.player.seek(to: CMTime(seconds: target, preferredTimescale: 600),
+                                   toleranceBefore: CMTime(seconds: 0.1, preferredTimescale: 600), toleranceAfter: .zero)
+            if !Task.isCancelled { self.scrubbing = false; self.updateNowPlaying() }
+        }
+    }
+
     func stop() {
         player.replaceCurrentItem(with: nil)
         queue = []; index = 0; position = 0; duration = 0
@@ -174,7 +195,7 @@ final class Player: ObservableObject {
         let t = queue[i]
         loadToken += 1
         updateNowPlaying()
-        if let local = Downloads.shared.localURL(t) {
+        if let local = Downloads.shared.localURL(t) ?? Library.shared.localURL(t) {
             start(AVPlayerItem(url: local), autoplay: autoplay)
             return
         }
@@ -229,7 +250,7 @@ final class Player: ObservableObject {
     }
 
     private func tick(_ t: CMTime) {
-        guard !loading else { return }
+        guard !loading, !scrubbing else { return }
         position = t.seconds.isFinite ? t.seconds : 0
         if let a = loopA, let b = loopB, isPlaying, position > b + 0.3 || position < a - 0.3 { seek(to: a) }
         if duration == 0, let d = player.currentItem?.duration.seconds, d.isFinite { duration = d; updateNowPlaying() }

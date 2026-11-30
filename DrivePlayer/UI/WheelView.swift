@@ -116,7 +116,8 @@ struct WheelView: View {
             let dt = now.timeIntervalSince(t.lastStep)
             t.lastStep = now
             // acceleration for long lists
-            let mult = nav.current.kind == .list ? (dt < 0.03 ? 4 : dt < 0.06 ? 2 : 1) : 1
+            let accel = nav.current.kind == .list || (nav.current.kind == .nowPlaying && nav.nowPlayingMode == 1)
+            let mult = accel ? (dt < 0.03 ? 4 : dt < 0.06 ? 2 : 1) : 1
             nav.scroll(dir * mult)
         }
     }

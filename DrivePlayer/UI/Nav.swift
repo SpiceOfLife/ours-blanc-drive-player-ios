@@ -118,7 +118,7 @@ final class Nav: ObservableObject {
             Feedback.shared.tick()
             switch nowPlayingMode {
             case 0: Volume.shared.step(steps); volumeShownUntil = Date().addingTimeInterval(1.5)
-            case 1: player.seek(by: Double(steps) * 2)
+            case 1: player.scrub(steps: steps)
             case 2: player.setRate(player.rate + Float(steps) * 0.05)
             default: player.nudgeLoop(steps)
             }
@@ -176,6 +176,7 @@ final class Nav: ObservableObject {
     }
 
     private func dot(_ t: Track) -> Dot {
+        if t.id.hasPrefix("L:") { return .saved }
         switch dl.state(t.id) {
         case .saved: return .saved
         case .queued, .downloading: return .pending
@@ -206,8 +207,11 @@ final class Nav: ObservableObject {
             if player.current != nil {
                 r.append(Row(id: "np", text: "Now Playing", chevron: true, action: { [self] in self.showNowPlaying() }))
             }
-            guard Auth.shared.isSignedIn else {
+            if !Auth.shared.isSignedIn && !lib.driveOff {
                 r.append(Row(id: "signin", text: "Sign in with Google", chevron: true, action: { [self] in self.signIn() }))
+            }
+            guard Auth.shared.isSignedIn || lib.hasLocalFolder else {
+                r.append(Row(id: "localonly", text: "Use Music on This iPhone", chevron: true, action: { [self] in self.push(self.localFolderPage()) }))
                 r.append(Row(id: "settings", text: "Settings", chevron: true, action: { [self] in self.push(self.settingsPage()) }))
                 return r
             }
@@ -223,7 +227,7 @@ final class Nav: ObservableObject {
                 Row(id: "songs", text: "Songs", chevron: true, action: { [self] in
                     self.push(Page(title: "Songs") { [self] in self.songRows(self.lib.songs) }) }),
                 Row(id: "genres", text: "Genres", chevron: true, action: { [self] in self.push(self.genresPage()) }),
-                Row(id: "folders", text: "Folders", chevron: true, action: { [self] in self.push(self.folderPage(self.lib.musicFolderID, "Folders")) }),
+                Row(id: "folders", text: "Folders", chevron: true, action: { [self] in self.push(self.folderPage(nil, "Folders")) }),
                 Row(id: "downloaded", text: "Downloaded", chevron: true, action: { [self] in self.push(self.downloadedPage()) }),
                 Row(id: "shuffle", text: "Shuffle Songs", action: { [self] in self.play(self.lib.songs, shuffled: true) }),
                 Row(id: "settings", text: "Settings", chevron: true, action: { [self] in self.push(self.settingsPage()) }),
@@ -347,7 +351,8 @@ final class Nav: ObservableObject {
     private func optionsPage(title: String, tracks: @escaping () -> [Track], nowPlaying: Bool = false) -> Page {
         Page(title: title) { [self] in
             let t = tracks()
-            let notSaved = t.filter { !self.dl.saved.contains($0.id) }
+            let notSaved = t.filter { !self.dl.saved.contains($0.id) && !$0.id.hasPrefix("L:") }
+            let savedHere = t.filter { self.dl.saved.contains($0.id) }
             var r: [Row] = []
             if nowPlaying {
                 if self.player.loopA != nil {
@@ -368,9 +373,9 @@ final class Nav: ObservableObject {
                 r.append(Row(id: "odl", text: t.count == 1 ? "Download" : "Download (\(notSaved.count))", action: { [self] in
                     self.dl.enqueue(notSaved); self.pop(); self.flash("Downloading \(notSaved.count) song\(notSaved.count == 1 ? "" : "s")") }))
             }
-            if notSaved.count < t.count {
+            if !savedHere.isEmpty {
                 r.append(Row(id: "orm", text: "Remove Download", action: { [self] in
-                    self.dl.remove(t); self.pop(); self.flash("Removed from this iPhone") }))
+                    self.dl.remove(savedHere); self.pop(); self.flash("Removed from this iPhone") }))
             }
             r.append(Row(id: "ocancel", text: "Cancel", action: { [self] in self.pop() }))
             return r
@@ -384,10 +389,13 @@ final class Nav: ObservableObject {
             var r: [Row] = []
             if Auth.shared.isSignedIn {
                 r.append(Row(id: "acct", text: "Account", detail: Auth.shared.account))
-                r.append(Row(id: "mfolder", text: "Music Folder", detail: lib.musicFolderName, chevron: true,
+                r.append(Row(id: "mfolder", text: "Drive Folder", detail: lib.musicFolderName, chevron: true,
                              action: { [self] in self.push(self.folderPicker("root", "My Drive")) }))
-                let when = lib.lastSync.map { RelativeDateTimeFormatter().localizedString(for: $0, relativeTo: Date()) } ?? "never"
-                r.append(Row(id: "sync", text: "Update Library", detail: lib.busy ? "Working…" : when,
+            }
+            r.append(Row(id: "lfolder", text: "iPhone Folder", detail: lib.localFolderName ?? "None", chevron: true,
+                         action: { [self] in self.push(self.localFolderPage()) }))
+            if Auth.shared.isSignedIn || lib.hasLocalFolder {
+                r.append(Row(id: "sync2", text: "Update Library", detail: lib.busy ? "Working…" : nil,
                              action: { [self] in self.lib.sync(); self.flash("Updating library…") }))
             }
             r += [
@@ -419,6 +427,10 @@ final class Nav: ObservableObject {
             var r: [Row] = []
             if id == "root" {
                 r.append(Row(id: "all", text: "Use All of My Drive", action: { [self] in self.chooseFolder(nil, nil) }))
+                r.append(Row(id: "local", text: "Music on This iPhone…", chevron: true, action: { [self] in self.push(self.localFolderPage()) }))
+                r.append(Row(id: "off", text: "Don't Use Google Drive", action: { [self] in
+                    self.player.stop(); self.lib.setDriveOff(); self.settingsRev += 1; self.stack = [self.rootPage()]; self.forward = false
+                    self.flash("Google Drive off") }))
             } else {
                 r.append(Row(id: "use", text: "Use This Folder", action: { [self] in self.chooseFolder(id, name) }))
             }
@@ -453,6 +465,39 @@ final class Nav: ObservableObject {
         stack = [rootPage()]
         forward = false
         flash("Music folder: \(name ?? "All of My Drive")")
+    }
+
+    // MARK: folder on this iPhone
+
+    private func localFolderPage() -> Page {
+        Page(title: "This iPhone") { [self] in
+            var r = [
+                Row(id: "ldocs", text: "Drive Player Folder", detail: "Files app", action: { [self] in
+                    self.useLocal(Library.documentsDir, "Drive Player", documents: true) }),
+                Row(id: "lpick", text: "Choose in Files…", chevron: true, action: { [self] in
+                    FolderPicker.shared.present { url in
+                        guard let url else { return }
+                        self.useLocal(url, url.lastPathComponent, documents: false)
+                    }
+                }),
+            ]
+            if lib.hasLocalFolder {
+                r.append(Row(id: "lnone", text: "Stop Using iPhone Folder", action: { [self] in
+                    self.player.stop(); self.lib.setLocalFolder(nil, name: nil); self.settingsRev += 1
+                    self.stack = [self.rootPage()]; self.forward = false; self.flash("iPhone folder off") }))
+            }
+            r.append(Row(id: "lhint", text: "Files › On My iPhone › Drive Player", dim: true))
+            return r
+        }
+    }
+
+    private func useLocal(_ url: URL, _ name: String, documents: Bool) {
+        player.stop()
+        lib.setLocalFolder(url, name: name, useDocuments: documents)
+        settingsRev += 1
+        stack = [rootPage()]
+        forward = false
+        flash("iPhone folder: \(name)")
     }
 
     // MARK: account
