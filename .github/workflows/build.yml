@@ -19,6 +19,12 @@ jobs:
     steps:
       - uses: actions/checkout@v5
 
+      - name: Use the newest Xcode (Swift 6.2 for demucs-mlx-swift)
+        run: |
+          X=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -1)
+          [ -n "$X" ] && sudo xcode-select -s "$X"
+          xcodebuild -version
+
       - name: Generate the Xcode project
         run: |
           brew install xcodegen
@@ -29,11 +35,11 @@ jobs:
           set -o pipefail
           xcodebuild -project DrivePlayer.xcodeproj -scheme DrivePlayer \
             -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' \
-            -configuration Debug CODE_SIGNING_ALLOWED=NO -derivedDataPath build build | tail -n 80
+            -configuration Debug CODE_SIGNING_ALLOWED=NO -skipPackagePluginValidation -skipMacroValidation -derivedDataPath build build | tail -n 80
 
       - name: Screenshot in the Simulator
         run: |
-          UDID=$(xcrun simctl list devices available -j | python3 -c "import json,sys;d=json.load(sys.stdin)['devices'];print([x['udid'] for k,v in d.items() if 'iOS' in k for x in v if x['name'].startswith('iPhone 16')][0])")
+          UDID=$(xcrun simctl list devices available -j | python3 -c "import json,sys;d=json.load(sys.stdin)['devices'];print([x['udid'] for k,v in d.items() if 'iOS' in k for x in v if x['name'].startswith('iPhone')][0])")
           xcrun simctl boot "$UDID"
           xcrun simctl bootstatus "$UDID" -b
           xcrun simctl install "$UDID" "build/Build/Products/Debug-iphonesimulator/Drive Player.app"

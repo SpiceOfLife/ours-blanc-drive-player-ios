@@ -137,6 +137,26 @@ final class Player: ObservableObject {
         MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
     }
 
+    // MARK: stems
+
+    private var pendingSeek: Double?
+
+    /// Re-opens the current song (e.g. to switch between stems and the original) at the same spot.
+    func reloadCurrent() {
+        guard current != nil else { return }
+        let pos = position, a = loopA, b = loopB, wasPlaying = isPlaying
+        load(index, autoplay: wasPlaying)
+        pendingSeek = pos
+        loopA = a; loopB = b; armLoop()
+    }
+
+    func applyStemMix() {
+        guard let item = player.currentItem, let mix = StemStore.shared.mix(for: item.asset) else { return }
+        item.audioMix = mix
+    }
+
+    var playingStems: Bool { player.currentItem?.asset is AVComposition }
+
     // MARK: ear-copy tools
 
     func setRate(_ r: Float) {
@@ -198,6 +218,18 @@ final class Player: ObservableObject {
         let t = queue[i]
         loadToken += 1
         updateNowPlaying()
+        if StemStore.shared.mixerOn && StemStore.shared.hasStems(t.id) {
+            loading = true
+            let token = loadToken
+            Task {
+                if let item = await StemStore.shared.playerItem(for: t), token == self.loadToken {
+                    self.start(item, autoplay: autoplay)
+                } else if token == self.loadToken {
+                    self.loading = false; self.error = "Can't open the stems."
+                }
+            }
+            return
+        }
         if let local = Downloads.shared.localURL(t) ?? Library.shared.localURL(t) {
             start(AVPlayerItem(url: local), autoplay: autoplay)
             return
@@ -222,6 +254,7 @@ final class Player: ObservableObject {
                 if it.status == .readyToPlay {
                     if it.audioMix == nil { ChordStore.shared.attach(to: it) }
                     self.loading = false
+                    if let p = self.pendingSeek { self.pendingSeek = nil; self.seek(to: p) }
                     let d = it.duration.seconds
                     if d.isFinite { self.duration = d }
                     self.updateNowPlaying()

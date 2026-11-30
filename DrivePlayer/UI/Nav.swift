@@ -57,6 +57,8 @@ final class Nav: ObservableObject {
         h.combine(player.current?.id); h.combine(settingsRev); h.combine(player.shuffle); h.combine(player.repeatMode)
         h.combine(player.loopA != nil); h.combine(player.rate)
         h.combine(ChordStore.shared.chart.count)
+        let st = StemStore.shared
+        h.combine(st.enabledStems.sorted()); h.combine(st.mixerOn); h.combine(st.jobTrack); h.combine(Int(st.progress * 20))
         h.combine(Auth.shared.isSignedIn)
         return h.finalize()
     }
@@ -355,6 +357,18 @@ final class Nav: ObservableObject {
             let notSaved = t.filter { !self.dl.saved.contains($0.id) && !$0.id.hasPrefix("L:") }
             let savedHere = t.filter { self.dl.saved.contains($0.id) }
             var r: [Row] = []
+            if nowPlaying, let cur = t.first {
+                let stems = StemStore.shared
+                if stems.jobTrack == cur.id {
+                    r.append(Row(id: "ostemcancel", text: "Cancel Stem Separation", detail: "\(Int(stems.progress * 100))%",
+                                 action: { [self] in stems.cancel(); self.pop() }))
+                } else if stems.hasStems(cur.id) {
+                    r.append(Row(id: "ostems", text: "Stem Mixer", chevron: true, action: { [self] in self.push(self.stemMixerPage(cur)) }))
+                } else if !stems.isWorking {
+                    r.append(Row(id: "ostemsep", text: "Separate Stems (AI)", action: { [self] in
+                        stems.separate(cur); self.pop(); self.flash("Separating stems — keep the app open") }))
+                }
+            }
             if nowPlaying {
                 if ChordStore.shared.enabled {
                     r.append(Row(id: "ochart", text: "Chord Chart", detail: "\(ChordStore.shared.chart.count)", chevron: true,
@@ -473,6 +487,30 @@ final class Nav: ObservableObject {
         stack = [rootPage()]
         forward = false
         flash("Music folder: \(name ?? "All of My Drive")")
+    }
+
+    // MARK: stem mixer
+
+    private func stemMixerPage(_ t: Track) -> Page {
+        Page(title: "Stem Mixer") { [self] in
+            let st = StemStore.shared
+            var r: [Row] = []
+            if st.mixerOn {
+                r += StemStore.stems.map { name in
+                    Row(id: "st" + name, text: StemStore.labels[name] ?? name, detail: st.enabledStems.contains(name) ? "On" : "Off",
+                        action: { st.toggle(name) })
+                }
+                r += StemStore.stems.map { name in
+                    Row(id: "so" + name, text: "Solo " + (StemStore.labels[name] ?? name), action: { st.solo(name) })
+                }
+                r.append(Row(id: "stall", text: "All On", action: { st.allOn() }))
+                r.append(Row(id: "storig", text: "Play Original", action: { st.setMixer(false) }))
+            } else {
+                r.append(Row(id: "stuse", text: "Play Stems", action: { st.setMixer(true) }))
+            }
+            r.append(Row(id: "stdel", text: "Delete Stems", action: { [self] in st.deleteStems(t.id); self.pop(); self.flash("Stems deleted") }))
+            return r
+        }
     }
 
     // MARK: chord chart

@@ -12,12 +12,24 @@ settings:
     # Google OAuth "iOS" client. The reversed form is the redirect URL scheme.
     GOOGLE_CLIENT_ID: 131402968069-lto9t5ej753bqipmflv9r71rtrs6d7ts.apps.googleusercontent.com
     GOOGLE_REVERSED_CLIENT_ID: com.googleusercontent.apps.131402968069-lto9t5ej753bqipmflv9r71rtrs6d7ts
+packages:
+  DemucsMLX:
+    url: https://github.com/kylehowells/demucs-mlx-swift
+    branch: master
+  MLX:
+    url: https://github.com/ml-explore/mlx-swift
+    from: 0.30.6
 targets:
   DrivePlayer:
     type: application
     platform: iOS
     sources:
       - path: DrivePlayer
+    dependencies:
+      - package: DemucsMLX
+        product: DemucsMLX
+      - package: MLX
+        product: MLX
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: app.oursblanc.driveplayer

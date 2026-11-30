@@ -5,6 +5,7 @@ struct NowPlayingView: View {
     @ObservedObject var player = Player.shared
     @ObservedObject var volume = Volume.shared
     @ObservedObject var chords = ChordStore.shared
+    @ObservedObject var stems = StemStore.shared
     let u: Unit
 
     var body: some View {
@@ -35,6 +36,16 @@ struct NowPlayingView: View {
                                     }
                                 }
                                 .padding(.top, u(4))
+                            }
+                            if stems.isWorking {
+                                Text("Stems \(Int(stems.progress * 100))% · \(stems.stage)")
+                                    .font(.system(size: u(10))).foregroundStyle(Theme.label2).lineLimit(1)
+                            } else if let e = stems.lastError {
+                                Text("Stems failed: \(e)").font(.system(size: u(10))).foregroundStyle(Theme.orange).lineLimit(2)
+                            } else if player.playingStems {
+                                Text("Stems: " + StemStore.stems.filter { stems.enabledStems.contains($0) }
+                                        .map { StemStore.labels[$0] ?? $0 }.joined(separator: " · "))
+                                    .font(.system(size: u(10))).foregroundStyle(Theme.green).lineLimit(1)
                             }
                             if player.loading {
                                 Text("Loading…").font(.system(size: u(11))).foregroundStyle(Theme.label3).padding(.top, u(4))
