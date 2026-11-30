@@ -11,8 +11,10 @@
 		108EB9C40B62967EDA34664C /* Player.swift in Sources */ = {isa = PBXBuildFile; fileRef = 19A15FB1848F5E650A2AD5F8 /* Player.swift */; };
 		126E58CBC69D4431A69845DF /* Nav.swift in Sources */ = {isa = PBXBuildFile; fileRef = 89EB79E492588759CFA1AE70 /* Nav.swift */; };
 		1FC5F407CBA37AA3600F11EC /* Theme.swift in Sources */ = {isa = PBXBuildFile; fileRef = 82610F1EF9174E91FFC56B3A /* Theme.swift */; };
+		2FC5E2E9F3565E7F7369E027 /* MLX in Frameworks */ = {isa = PBXBuildFile; productRef = 73F3AEB8B0933606F1A2C0C7 /* MLX */; };
 		3376679EADF1F206B68CC73B /* WheelView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 68F99EEFA0151ABB2AF0E8DE /* WheelView.swift */; };
 		4DBC82349B23162A1FF199C5 /* Feedback.swift in Sources */ = {isa = PBXBuildFile; fileRef = 636CD39FC4651184164C233E /* Feedback.swift */; };
+		5BEDBA340B28AEFC5F2B511F /* StemStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0C8CDE752A42C94455A38E35 /* StemStore.swift */; };
 		6737004545B76F01A71FF319 /* DrivePlayerApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 253A2C1F5F8FF5CB4D7C3C63 /* DrivePlayerApp.swift */; };
 		69BFC05AE852351B8696099C /* ChordAnalyzer.swift in Sources */ = {isa = PBXBuildFile; fileRef = C179D49A731875B84FE30508 /* ChordAnalyzer.swift */; };
 		7CE38B045E8EA390FAB8BFA5 /* ChordStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC2F8C863197388A39B160DD /* ChordStore.swift */; };
@@ -24,12 +26,14 @@
 		C611B8C1EADA970463E5FB3E /* Auth.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7E1D13EB7F6E18BBDDFD8DA8 /* Auth.swift */; };
 		D445A27A10AD83F30CD20F3A /* NowPlayingView.swift in Sources */ = {isa = PBXBuildFile; fileRef = DD6F5DF262A8E4D46B0CE5B3 /* NowPlayingView.swift */; };
 		D5159A8798292DC78A3F1739 /* Volume.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9D64DF6DC62820FE89ABC8B2 /* Volume.swift */; };
+		D632EFC84E5961AB3F14B62D /* DemucsMLX in Frameworks */ = {isa = PBXBuildFile; productRef = 82257946FE52C1A60252EDBF /* DemucsMLX */; };
 		D6B7E0A346F06E98683AFE77 /* Library.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4B038BEAD7E9348AD7DB1808 /* Library.swift */; };
 		F497E0E3EE6B170F130A8DE5 /* DriveResourceLoader.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9AEA5C936AD1C7249D103B40 /* DriveResourceLoader.swift */; };
 		F5DF66570D51714CF34A7B98 /* ArtStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA10B7488802C15A6B135341 /* ArtStore.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
+		0C8CDE752A42C94455A38E35 /* StemStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StemStore.swift; sourceTree = "<group>"; };
 		168AF3B9156371614E2A6595 /* Drive.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Drive.swift; sourceTree = "<group>"; };
 		19A15FB1848F5E650A2AD5F8 /* Player.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Player.swift; sourceTree = "<group>"; };
 		253A2C1F5F8FF5CB4D7C3C63 /* DrivePlayerApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DrivePlayerApp.swift; sourceTree = "<group>"; };
@@ -54,12 +58,25 @@
 		DD6F5DF262A8E4D46B0CE5B3 /* NowPlayingView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NowPlayingView.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
+/* Begin PBXFrameworksBuildPhase section */
+		74B12D2B008CEFB7503F0023 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				D632EFC84E5961AB3F14B62D /* DemucsMLX in Frameworks */,
+				2FC5E2E9F3565E7F7369E027 /* MLX in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
 /* Begin PBXGroup section */
 		3D16E7D934D21B27292A7D47 /* Analysis */ = {
 			isa = PBXGroup;
 			children = (
 				C179D49A731875B84FE30508 /* ChordAnalyzer.swift */,
 				BC2F8C863197388A39B160DD /* ChordStore.swift */,
+				0C8CDE752A42C94455A38E35 /* StemStore.swift */,
 			);
 			path = Analysis;
 			sourceTree = "<group>";
@@ -156,6 +173,7 @@
 			buildPhases = (
 				6C3D798534AF6398008A0E65 /* Sources */,
 				C6A4F9C4B673595B727B7A81 /* Resources */,
+				74B12D2B008CEFB7503F0023 /* Frameworks */,
 			);
 			buildRules = (
 			);
@@ -163,6 +181,8 @@
 			);
 			name = DrivePlayer;
 			packageProductDependencies = (
+				82257946FE52C1A60252EDBF /* DemucsMLX */,
+				73F3AEB8B0933606F1A2C0C7 /* MLX */,
 			);
 			productName = DrivePlayer;
 			productReference = 29525C1BB608937C40DA0865 /* DrivePlayer.app */;
@@ -192,6 +212,10 @@
 			);
 			mainGroup = 4E2958F2A69FA9DC94E98DB5;
 			minimizedProjectReferenceProxies = 1;
+			packageReferences = (
+				C71A1A5E1E184B1897A5A2B6 /* XCRemoteSwiftPackageReference "demucs-mlx-swift" */,
+				1A875D50D496C15A64E661B3 /* XCRemoteSwiftPackageReference "mlx-swift" */,
+			);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = 7F21F1CC93327E646B0E54D2 /* Products */;
 			projectDirPath = "";
@@ -233,6 +257,7 @@
 				D445A27A10AD83F30CD20F3A /* NowPlayingView.swift in Sources */,
 				108EB9C40B62967EDA34664C /* Player.swift in Sources */,
 				7D14BF8A2E81C343A0914BB8 /* ScreenView.swift in Sources */,
+				5BEDBA340B28AEFC5F2B511F /* StemStore.swift in Sources */,
 				A36D6BE615A47FF77B1624FE /* Tags.swift in Sources */,
 				1FC5F407CBA37AA3600F11EC /* Theme.swift in Sources */,
 				D5159A8798292DC78A3F1739 /* Volume.swift in Sources */,
@@ -432,6 +457,38 @@
 			defaultConfigurationName = Debug;
 		};
 /* End XCConfigurationList section */
+
+/* Begin XCRemoteSwiftPackageReference section */
+		1A875D50D496C15A64E661B3 /* XCRemoteSwiftPackageReference "mlx-swift" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/ml-explore/mlx-swift";
+			requirement = {
+				kind = upToNextMajorVersion;
+				minimumVersion = 0.30.6;
+			};
+		};
+		C71A1A5E1E184B1897A5A2B6 /* XCRemoteSwiftPackageReference "demucs-mlx-swift" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/kylehowells/demucs-mlx-swift";
+			requirement = {
+				branch = master;
+				kind = branch;
+			};
+		};
+/* End XCRemoteSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		73F3AEB8B0933606F1A2C0C7 /* MLX */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 1A875D50D496C15A64E661B3 /* XCRemoteSwiftPackageReference "mlx-swift" */;
+			productName = MLX;
+		};
+		82257946FE52C1A60252EDBF /* DemucsMLX */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = C71A1A5E1E184B1897A5A2B6 /* XCRemoteSwiftPackageReference "demucs-mlx-swift" */;
+			productName = DemucsMLX;
+		};
+/* End XCSwiftPackageProductDependency section */
 	};
 	rootObject = A94948ACAF285B513DC17AE8 /* Project object */;
 }
