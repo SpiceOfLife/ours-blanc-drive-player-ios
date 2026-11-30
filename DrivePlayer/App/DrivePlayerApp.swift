@@ -17,7 +17,7 @@ struct DrivePlayerApp: App {
                 .persistentSystemOverlays(.hidden)
                 .preferredColorScheme(.dark)
                 .onChange(of: phase) { _, p in
-                    if p == .active, Auth.shared.isSignedIn {
+                    if p == .active, Auth.shared.isSignedIn, Library.shared.musicFolderChosen {
                         let stale = Library.shared.lastSync.map { Date().timeIntervalSince($0) > 6 * 3600 } ?? true
                         if stale || Library.shared.tracks.contains(where: { !$0.scanned }) { Library.shared.sync() }
                     }

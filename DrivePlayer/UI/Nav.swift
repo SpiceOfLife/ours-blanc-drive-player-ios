@@ -204,6 +204,10 @@ final class Nav: ObservableObject {
                 r.append(Row(id: "settings", text: "Settings", chevron: true, action: { [self] in self.push(self.settingsPage()) }))
                 return r
             }
+            if !lib.musicFolderChosen {
+                r.append(Row(id: "choose", text: "Choose Music Folder", chevron: true,
+                             action: { [self] in self.push(self.folderPicker("root", "My Drive")) }))
+            }
             r += [
                 Row(id: "playlists", text: "Playlists", chevron: true, action: { [self] in self.push(self.playlistsPage()) }),
                 Row(id: "artists", text: "Artists", chevron: true, action: { [self] in self.push(self.artistsPage()) }),
@@ -212,7 +216,7 @@ final class Nav: ObservableObject {
                 Row(id: "songs", text: "Songs", chevron: true, action: { [self] in
                     self.push(Page(title: "Songs") { [self] in self.songRows(self.lib.songs) }) }),
                 Row(id: "genres", text: "Genres", chevron: true, action: { [self] in self.push(self.genresPage()) }),
-                Row(id: "folders", text: "Folders", chevron: true, action: { [self] in self.push(self.folderPage(nil, "Folders")) }),
+                Row(id: "folders", text: "Folders", chevron: true, action: { [self] in self.push(self.folderPage(self.lib.musicFolderID, "Folders")) }),
                 Row(id: "downloaded", text: "Downloaded", chevron: true, action: { [self] in self.push(self.downloadedPage()) }),
                 Row(id: "shuffle", text: "Shuffle Songs", action: { [self] in self.play(self.lib.songs, shuffled: true) }),
                 Row(id: "settings", text: "Settings", chevron: true, action: { [self] in self.push(self.settingsPage()) }),
@@ -363,6 +367,8 @@ final class Nav: ObservableObject {
             var r: [Row] = []
             if Auth.shared.isSignedIn {
                 r.append(Row(id: "acct", text: "Account", detail: Auth.shared.account))
+                r.append(Row(id: "mfolder", text: "Music Folder", detail: lib.musicFolderName, chevron: true,
+                             action: { [self] in self.push(self.folderPicker("root", "My Drive")) }))
                 let when = lib.lastSync.map { RelativeDateTimeFormatter().localizedString(for: $0, relativeTo: Date()) } ?? "never"
                 r.append(Row(id: "sync", text: "Update Library", detail: lib.busy ? "Working…" : when,
                              action: { [self] in self.lib.sync(); self.flash("Updating library…") }))
@@ -386,6 +392,52 @@ final class Nav: ObservableObject {
         }
     }
 
+    // MARK: music folder picker
+
+    private var childCache: [String: [Folder]] = [:]
+    private var loadingChildren = Set<String>()
+
+    private func folderPicker(_ id: String, _ name: String) -> Page {
+        Page(title: name) { [self] in
+            var r: [Row] = []
+            if id == "root" {
+                r.append(Row(id: "all", text: "Use All of My Drive", action: { [self] in self.chooseFolder(nil, nil) }))
+            } else {
+                r.append(Row(id: "use", text: "Use This Folder", action: { [self] in self.chooseFolder(id, name) }))
+            }
+            if let kids = childCache[id] {
+                r += kids.map { f in
+                    Row(id: "pk" + f.id, text: f.name, chevron: true, action: { [self] in self.push(self.folderPicker(f.id, f.name)) })
+                }
+                if kids.isEmpty { r.append(Row(id: "nokids", text: "No sub-folders", dim: true)) }
+            } else {
+                r.append(Row(id: "loading", text: "Loading…", dim: true))
+                loadChildren(id)
+            }
+            return r
+        }
+    }
+
+    private func loadChildren(_ id: String) {
+        guard !loadingChildren.contains(id) else { return }
+        loadingChildren.insert(id)
+        Task {
+            let files = (try? await Drive.childFolders(id)) ?? []
+            childCache[id] = files.map { Folder(id: $0.id, name: $0.name, parent: id) }
+            loadingChildren.remove(id)
+            settingsRev += 1
+        }
+    }
+
+    private func chooseFolder(_ id: String?, _ name: String?) {
+        player.stop()
+        lib.setMusicFolder(id: id, name: name)
+        settingsRev += 1
+        stack = [rootPage()]
+        forward = false
+        flash("Music folder: \(name ?? "All of My Drive")")
+    }
+
     // MARK: account
 
     private func signIn() {
@@ -394,7 +446,7 @@ final class Nav: ObservableObject {
                 try await Auth.shared.signIn()
                 settingsRev += 1
                 stack = [rootPage()]
-                lib.sync()
+                push(folderPicker("root", "My Drive"))
             } catch AuthError.cancelled {
             } catch {
                 flash(error.localizedDescription)

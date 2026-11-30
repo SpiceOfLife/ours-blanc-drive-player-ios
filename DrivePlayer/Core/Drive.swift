@@ -39,6 +39,13 @@ enum Drive {
         } while token != nil
     }
 
+    /// Direct sub-folders of `parent` ("root" = My Drive), sorted by name.
+    static func childFolders(_ parent: String) async throws -> [DriveFile] {
+        var out: [DriveFile] = []
+        try await listAll(q: "'\(parent)' in parents and mimeType = '\(folderMime)' and trashed = false", fields: "id,name,parents") { out += $0 }
+        return out.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+    }
+
     /// Bytes `from...to` (inclusive) of a file.
     static func range(_ id: String, from: Int, to: Int) async throws -> Data {
         try await get(mediaURL(id), headers: ["Range": "bytes=\(from)-\(to)"])

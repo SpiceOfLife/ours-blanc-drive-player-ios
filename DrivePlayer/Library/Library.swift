@@ -197,50 +197,113 @@ final class Library: ObservableObject {
 
     // MARK: sync
 
+    // MARK: music folder
+
+    /// The Drive folder the library is built from; nil = all of My Drive.
+    var musicFolderID: String? { UserDefaults.standard.string(forKey: "musicFolderID") }
+    var musicFolderName: String { UserDefaults.standard.string(forKey: "musicFolderName") ?? "All of My Drive" }
+    var musicFolderChosen: Bool { UserDefaults.standard.bool(forKey: "musicFolderChosen") }
+
+    func setMusicFolder(id: String?, name: String?) {
+        let d = UserDefaults.standard
+        d.set(id, forKey: "musicFolderID"); d.set(name, forKey: "musicFolderName"); d.set(true, forKey: "musicFolderChosen")
+        syncTask?.cancel()
+        syncTask = nil
+        busy = false
+        tracks = []; folders = [:]; covers = [:]; lastSync = nil
+        rebuildGen += 1
+        rebuild(); save()
+        sync()
+    }
+
+    // MARK: sync
+
+    private var syncTask: Task<Void, Never>?
+
     func sync() {
         guard !busy, Auth.shared.isSignedIn else { return }
         busy = true
-        Task {
+        syncTask = Task {
             do {
                 try await runSync()
                 await scanTags()
                 await fillFolderArt()
                 setStatus("", force: true)
+            } catch is CancellationError {
+                return
             } catch {
                 setStatus(error.localizedDescription, force: true)
             }
-            busy = false
+            if !Task.isCancelled { busy = false }
+        }
+    }
+
+    /// `(a in parents or b in parents …)` clauses, 40 folders per query.
+    private static func parentClauses(_ ids: [String]) -> [String] {
+        stride(from: 0, to: ids.count, by: 40).map { i in
+            "(" + ids[i..<min(ids.count, i + 40)].map { "'\($0)' in parents" }.joined(separator: " or ") + ")"
         }
     }
 
     private func runSync() async throws {
         setStatus("Reading folders…", force: true)
         var newFolders: [String: Folder] = [:]
-        try await Drive.listAll(q: "mimeType = '\(Drive.folderMime)' and trashed = false", fields: "id,name,parents") { page in
-            for f in page { newFolders[f.id] = Folder(id: f.id, name: f.name, parent: f.parents?.first) }
-            let n = newFolders.count; await MainActor.run { self.setStatus("Reading folders… \(n)") }
+        var scopes: [String] = [""] // extra query clauses; "" = whole Drive
+        if let root = musicFolderID {
+            // Walk only the chosen folder's subtree, level by level.
+            newFolders[root] = Folder(id: root, name: musicFolderName, parent: nil)
+            var frontier = [root]
+            while !frontier.isEmpty {
+                try Task.checkCancellation()
+                var next: [String] = []
+                for clause in Self.parentClauses(frontier) {
+                    try await Drive.listAll(q: "mimeType = '\(Drive.folderMime)' and trashed = false and \(clause)", fields: "id,name,parents") { page in
+                        for f in page where newFolders[f.id] == nil {
+                            let parent = f.parents?.first { newFolders[$0] != nil } ?? f.parents?.first
+                            newFolders[f.id] = Folder(id: f.id, name: f.name, parent: parent)
+                            next.append(f.id)
+                        }
+                        let n = newFolders.count; await MainActor.run { self.setStatus("Reading folders… \(n)") }
+                    }
+                }
+                frontier = next
+            }
+            scopes = Self.parentClauses(Array(newFolders.keys)).map { " and " + $0 }
+        } else {
+            try await Drive.listAll(q: "mimeType = '\(Drive.folderMime)' and trashed = false", fields: "id,name,parents") { page in
+                for f in page { newFolders[f.id] = Folder(id: f.id, name: f.name, parent: f.parents?.first) }
+                let n = newFolders.count; await MainActor.run { self.setStatus("Reading folders… \(n)") }
+            }
         }
         setStatus("Finding music…", force: true)
         var found: [Track] = []
+        var seen = Set<String>()
         let old = byID
-        try await Drive.listAll(q: "mimeType contains 'audio/' and trashed = false",
-                                fields: "id,name,mimeType,size,parents,modifiedTime") { page in
-            for f in page {
-                if var t = old[f.id], t.modified == f.modifiedTime {
-                    t.name = f.name; t.parent = f.parents?.first
-                    found.append(t)
-                } else {
-                    found.append(Track(id: f.id, name: f.name, mime: f.mimeType ?? "", size: Int(f.size ?? "") ?? 0,
-                                       parent: f.parents?.first, modified: f.modifiedTime))
+        for scope in scopes {
+            try Task.checkCancellation()
+            try await Drive.listAll(q: "mimeType contains 'audio/' and trashed = false" + scope,
+                                    fields: "id,name,mimeType,size,parents,modifiedTime") { page in
+                for f in page where seen.insert(f.id).inserted {
+                    let parent = f.parents?.first { newFolders[$0] != nil } ?? f.parents?.first
+                    if var t = old[f.id], t.modified == f.modifiedTime {
+                        t.name = f.name; t.parent = parent
+                        found.append(t)
+                    } else {
+                        found.append(Track(id: f.id, name: f.name, mime: f.mimeType ?? "", size: Int(f.size ?? "") ?? 0,
+                                           parent: parent, modified: f.modifiedTime))
+                    }
                 }
+                let n = found.count; await MainActor.run { self.setStatus("Finding music… \(n)") }
             }
-            let n = found.count; await MainActor.run { self.setStatus("Finding music… \(n)") }
         }
         var newCovers: [String: String] = [:]
-        let q = "mimeType contains 'image/' and trashed = false and (name contains 'cover' or name contains 'Cover' or name contains 'folder' or name contains 'Folder' or name contains 'front' or name contains 'Front' or name contains 'album' or name contains 'AlbumArt')"
-        try? await Drive.listAll(q: q, fields: "id,name,parents") { page in
-            for f in page { if let p = f.parents?.first, newCovers[p] == nil { newCovers[p] = f.id } }
+        let names = "(name contains 'cover' or name contains 'Cover' or name contains 'folder' or name contains 'Folder' or name contains 'front' or name contains 'Front' or name contains 'album' or name contains 'AlbumArt')"
+        for scope in scopes {
+            try? await Drive.listAll(q: "mimeType contains 'image/' and trashed = false and \(names)" + scope, fields: "id,name,parents") { page in
+                for f in page { if let p = f.parents?.first, newCovers[p] == nil { newCovers[p] = f.id } }
+            }
         }
+        try Task.checkCancellation()
         folders = newFolders
         tracks = found
         covers = newCovers
@@ -281,9 +344,11 @@ final class Library: ObservableObject {
                 if pending.count >= 300 || (pending.count > 0 && Date().timeIntervalSince(lastApply) > 4) {
                     await apply(pending); pending.removeAll(); lastApply = Date()
                 }
+                if Task.isCancelled { group.cancelAll(); break }
                 if next < todo.count { let t = todo[next]; group.addTask(priority: .utility) { await work(t) }; next += 1 }
             }
         }
+        if Task.isCancelled { return }
         await apply(pending)
         save()
     }
@@ -305,6 +370,7 @@ final class Library: ObservableObject {
 
     private func fillFolderArt() async {
         for album in albums where !ArtStore.shared.has(album.id) {
+            if Task.isCancelled { return }
             guard let parent = album.tracks.first?.parent, let img = covers[parent] else { continue }
             if let data = try? await Drive.get(Drive.mediaURL(img)) {
                 let key = album.id
