@@ -51,9 +51,9 @@ final class Nav: ObservableObject {
 
     private var changeKey: Int {
         var h = Hasher()
-        h.combine(lib.revision); h.combine(lib.busy); h.combine(lib.status)
+        h.combine(lib.revision); h.combine(lib.busy)
         h.combine(dl.saved.count); h.combine(dl.queue.count)
-        for (k, v) in dl.active { h.combine(k); h.combine(Int(v * 20)) }
+        for (k, v) in dl.active { h.combine(k); h.combine(Int(v * 10)) }
         h.combine(player.current?.id); h.combine(settingsRev); h.combine(player.shuffle); h.combine(player.repeatMode)
         h.combine(Auth.shared.isSignedIn)
         return h.finalize()
@@ -217,9 +217,7 @@ final class Nav: ObservableObject {
                 Row(id: "shuffle", text: "Shuffle Songs", action: { [self] in self.play(self.lib.songs, shuffled: true) }),
                 Row(id: "settings", text: "Settings", chevron: true, action: { [self] in self.push(self.settingsPage()) }),
             ]
-            if lib.busy || !lib.status.isEmpty {
-                r.append(Row(id: "status", text: lib.status.isEmpty ? "Updating library…" : lib.status, dim: true))
-            } else if lib.tracks.isEmpty {
+            if !lib.busy && lib.tracks.isEmpty {
                 r.append(Row(id: "status", text: "No music found yet", dim: true))
             }
             return r

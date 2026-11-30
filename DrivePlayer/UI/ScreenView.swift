@@ -1,11 +1,12 @@
 import SwiftUI
+import Combine
 
 /// The iPod screen: title bar plus the current page. It ignores touches — the wheel is the only input.
 struct ScreenView: View {
     @ObservedObject var nav: Nav
-    @ObservedObject var lib = Library.shared
     @ObservedObject var dl = Downloads.shared
     @ObservedObject var player = Player.shared
+    @ObservedObject var revisions = LibraryRevision.shared
     let u: Unit
 
     var body: some View {
@@ -23,6 +24,9 @@ struct ScreenView: View {
             }
         }
         .background(Color.black)
+        .overlay(alignment: .bottom) {
+            if nav.stack.count == 1 { LibraryStatusBar(u: u) }
+        }
         .overlay(alignment: .bottom) {
             if let b = nav.banner {
                 Text(b).font(.system(size: u(12), weight: .medium)).foregroundStyle(.white)
@@ -179,20 +183,62 @@ struct RowView: View {
     private var textColor: Color { selected ? .white : (row.dim ? Theme.label3 : Theme.label) }
 }
 
+/// Library changes that affect what's drawn (not the progress text), so views don't redraw on every status tick.
+@MainActor
+final class LibraryRevision: ObservableObject {
+    static let shared = LibraryRevision()
+    @Published private(set) var value = 0
+    @Published private(set) var busy = false
+    private var bag: [Any] = []
+    init() {
+        bag.append(Library.shared.$revision.removeDuplicates().receive(on: RunLoop.main).sink { [weak self] v in self?.value = v })
+        bag.append(Library.shared.$busy.removeDuplicates().receive(on: RunLoop.main).sink { [weak self] v in self?.busy = v })
+    }
+}
+
+struct LibraryStatusBar: View {
+    let u: Unit
+    @ObservedObject var lib = Library.shared
+
+    var body: some View {
+        if lib.busy || !lib.status.isEmpty {
+            HStack(spacing: u(6)) {
+                if lib.busy { ProgressView().controlSize(.mini).tint(Theme.label2) }
+                Text(lib.status.isEmpty ? "Updating library…" : lib.status)
+                    .font(.system(size: u(11)).monospacedDigit()).foregroundStyle(Theme.label2).lineLimit(1)
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, u(10)).frame(height: u(20))
+            .background(Theme.grouped)
+            .overlay(alignment: .top) { Rectangle().fill(Theme.separator).frame(height: 1) }
+        }
+    }
+}
+
 struct ArtView: View {
     let key: String?
     let u: Unit
-    @ObservedObject var lib = Library.shared // re-render when new art arrives
+    @ObservedObject var rev = LibraryRevision.shared // re-check when new art arrives
+    @State private var loaded: UIImage?
+    @State private var loadedKey: String?
 
     var body: some View {
-        let _ = lib.revision
-        if let key, let img = ArtStore.shared.image(key) {
-            Image(uiImage: img).resizable().scaledToFill().clipped()
-        } else {
-            ZStack {
-                LinearGradient(colors: [Theme.elevated, Theme.grouped], startPoint: .top, endPoint: .bottom)
-                Image(systemName: "music.note").font(.system(size: u(14))).foregroundStyle(Theme.label3)
+        let img = (loadedKey == key ? loaded : nil) ?? key.flatMap { ArtStore.shared.cached($0) }
+        Group {
+            if let img {
+                Image(uiImage: img).resizable().scaledToFill()
+            } else {
+                ZStack {
+                    LinearGradient(colors: [Theme.elevated, Theme.grouped], startPoint: .top, endPoint: .bottom)
+                    Image(systemName: "music.note").font(.system(size: u(14))).foregroundStyle(Theme.label3)
+                }
             }
+        }
+        .clipped()
+        .task(id: "\(key ?? "")#\(img == nil ? rev.value : -1)") {
+            guard let key, img == nil, ArtStore.shared.has(key) else { return }
+            let i = await Task.detached(priority: .userInitiated) { ArtStore.shared.image(key) }.value
+            loaded = i; loadedKey = key
         }
     }
 }

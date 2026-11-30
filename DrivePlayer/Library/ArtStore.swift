@@ -42,6 +42,9 @@ final class ArtStore {
         cache.setObject(small, forKey: h as NSString)
     }
 
+    /// Memory cache only — safe to call while drawing.
+    func cached(_ key: String) -> UIImage? { cache.object(forKey: file(key).0 as NSString) }
+
     func image(_ key: String) -> UIImage? {
         let (h, url) = file(key)
         if let i = cache.object(forKey: h as NSString) { return i }

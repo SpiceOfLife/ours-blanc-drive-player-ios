@@ -107,33 +107,71 @@ final class Library: ObservableObject {
         }
     }
 
-    private func rebuild() {
-        byID = Dictionary(tracks.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+    struct Derived {
+        var albums: [Album] = []
+        var artists: [Artist] = []
+        var genres: [(String, [Track])] = []
+        var songs: [Track] = []
+        var byID: [String: Track] = [:]
+    }
+
+    /// Pure function: grouping and sorting the whole library. Runs off the main thread.
+    nonisolated static func derive(_ tracks: [Track], _ folders: [String: Folder]) -> Derived {
+        var d = Derived()
+        d.byID = Dictionary(tracks.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         let order: (Track, Track) -> Bool = {
             ($0.disc, $0.track, $0.displayTitle.lowercased()) < ($1.disc, $1.track, $1.displayTitle.lowercased())
         }
         var groups: [String: [Track]] = [:]
         for t in tracks { groups[t.albumKey, default: []].append(t) }
-        albums = groups.map { key, ts in
+        d.albums = groups.map { key, ts in
             let ts = ts.sorted(by: order)
             let first = ts[0]
-            let title = first.album ?? folderName(first.parent) ?? "Unknown Album"
-            let artist = first.albumArtist ?? (Set(ts.compactMap(\.artist)).count == 1 ? first.artist! : (ts.contains { $0.artist != nil } ? "Various Artists" : "Unknown Artist"))
+            let title = first.album ?? first.parent.flatMap { folders[$0]?.name } ?? "Unknown Album"
+            let artists = Set(ts.compactMap(\.artist))
+            let artist = first.albumArtist ?? (artists.count == 1 ? artists.first! : (artists.isEmpty ? "Unknown Artist" : "Various Artists"))
             return Album(id: key, title: title, artist: artist, tracks: ts)
         }.sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
 
         var byArtist: [String: [Album]] = [:]
-        for a in albums { byArtist[a.artist, default: []].append(a) }
-        artists = byArtist.map { Artist(name: $0.key, albums: $0.value) }
+        for a in d.albums { byArtist[a.artist, default: []].append(a) }
+        d.artists = byArtist.map { Artist(name: $0.key, albums: $0.value) }
             .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
 
         var byGenre: [String: [Track]] = [:]
         for t in tracks { if let g = t.genre { byGenre[g, default: []].append(t) } }
-        genres = byGenre.map { ($0.key, $0.value.sorted { $0.displayTitle.localizedStandardCompare($1.displayTitle) == .orderedAscending }) }
+        d.genres = byGenre.map { ($0.key, $0.value.sorted { $0.displayTitle.localizedStandardCompare($1.displayTitle) == .orderedAscending }) }
             .sorted { $0.0.localizedStandardCompare($1.0) == .orderedAscending }
 
-        songs = tracks.sorted { $0.displayTitle.localizedStandardCompare($1.displayTitle) == .orderedAscending }
+        d.songs = tracks.sorted { $0.displayTitle.localizedStandardCompare($1.displayTitle) == .orderedAscending }
+        return d
+    }
+
+    private func assign(_ d: Derived) {
+        albums = d.albums; artists = d.artists; genres = d.genres; songs = d.songs; byID = d.byID
         revision += 1
+    }
+
+    /// Synchronous rebuild (launch only).
+    private func rebuild() { assign(Self.derive(tracks, folders)) }
+
+    private var rebuildGen = 0
+    /// Rebuilds the indexes in the background and swaps them in when done; newer requests win.
+    private func rebuildAsync() async {
+        rebuildGen += 1
+        let gen = rebuildGen, t = tracks, f = folders
+        let d = await Task.detached(priority: .utility) { Library.derive(t, f) }.value
+        if gen == rebuildGen { assign(d) }
+    }
+
+    // MARK: status (throttled so the UI isn't redrawn for every file)
+
+    private var lastStatusAt = Date.distantPast
+    private func setStatus(_ s: String, force: Bool = false) {
+        let now = Date()
+        guard force || now.timeIntervalSince(lastStatusAt) > 0.5 else { return }
+        lastStatusAt = now
+        if status != s { status = s }
     }
 
     // MARK: folders view
@@ -167,22 +205,22 @@ final class Library: ObservableObject {
                 try await runSync()
                 await scanTags()
                 await fillFolderArt()
-                status = ""
+                setStatus("", force: true)
             } catch {
-                status = error.localizedDescription
+                setStatus(error.localizedDescription, force: true)
             }
             busy = false
         }
     }
 
     private func runSync() async throws {
-        status = "Reading folders…"
+        setStatus("Reading folders…", force: true)
         var newFolders: [String: Folder] = [:]
         try await Drive.listAll(q: "mimeType = '\(Drive.folderMime)' and trashed = false", fields: "id,name,parents") { page in
             for f in page { newFolders[f.id] = Folder(id: f.id, name: f.name, parent: f.parents?.first) }
-            await MainActor.run { self.status = "Reading folders… \(newFolders.count)" }
+            let n = newFolders.count; await MainActor.run { self.setStatus("Reading folders… \(n)") }
         }
-        status = "Finding music…"
+        setStatus("Finding music…", force: true)
         var found: [Track] = []
         let old = byID
         try await Drive.listAll(q: "mimeType contains 'audio/' and trashed = false",
@@ -196,7 +234,7 @@ final class Library: ObservableObject {
                                        parent: f.parents?.first, modified: f.modifiedTime))
                 }
             }
-            await MainActor.run { self.status = "Finding music… \(found.count)" }
+            let n = found.count; await MainActor.run { self.setStatus("Finding music… \(n)") }
         }
         var newCovers: [String: String] = [:]
         let q = "mimeType contains 'image/' and trashed = false and (name contains 'cover' or name contains 'Cover' or name contains 'folder' or name contains 'Folder' or name contains 'front' or name contains 'Front' or name contains 'album' or name contains 'AlbumArt')"
@@ -207,7 +245,7 @@ final class Library: ObservableObject {
         tracks = found
         covers = newCovers
         lastSync = Date()
-        rebuild()
+        await rebuildAsync()
         save()
     }
 
@@ -216,54 +254,61 @@ final class Library: ObservableObject {
         guard !todo.isEmpty else { return }
         var done = 0
         var pending: [String: (Tags?)] = [:]
+        var lastApply = Date()
         await withTaskGroup(of: (String, Tags?, Bool).self) { group in
             var next = 0
             let work: @Sendable (Track) async -> (String, Tags?, Bool) = { t in
                 do {
-                    let tags = try await TagReader.read(size: t.size) { from, to in try await Drive.range(t.id, from: from, to: to) }
+                    var tags = try await TagReader.read(size: t.size) { from, to in try await Drive.range(t.id, from: from, to: to) }
+                    // decode + resize artwork here, off the main thread
+                    if let art = tags?.art {
+                        var probe = t
+                        probe.album = tags?.album?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
+                        probe.albumArtist = tags?.albumArtist?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
+                        if !ArtStore.shared.has(probe.albumKey) { ArtStore.shared.store(art, for: probe.albumKey) }
+                        tags?.art = nil
+                    }
                     return (t.id, tags, true)
                 } catch {
                     return (t.id, nil, false) // network trouble: try again on the next sync
                 }
             }
-            while next < min(4, todo.count) { let t = todo[next]; group.addTask(priority: .utility) { await work(t) }; next += 1 }
+            while next < min(6, todo.count) { let t = todo[next]; group.addTask(priority: .utility) { await work(t) }; next += 1 }
             while let (id, tags, ok) = await group.next() {
                 if ok { pending.updateValue(tags, forKey: id) }
                 done += 1
-                status = "Reading tags… \(done) of \(todo.count)"
-                if pending.count >= 40 { apply(pending); pending.removeAll() }
+                setStatus("Reading tags… \(done) of \(todo.count)")
+                if pending.count >= 300 || (pending.count > 0 && Date().timeIntervalSince(lastApply) > 4) {
+                    await apply(pending); pending.removeAll(); lastApply = Date()
+                }
                 if next < todo.count { let t = todo[next]; group.addTask(priority: .utility) { await work(t) }; next += 1 }
             }
         }
-        apply(pending)
+        await apply(pending)
         save()
     }
 
-    private func apply(_ results: [String: Tags?]) {
+    private func apply(_ results: [String: Tags?]) async {
         guard !results.isEmpty else { return }
-        var artToSave: [(String, Data)] = []
-        tracks = tracks.map { t in
-            guard let r = results[t.id] else { return t }
-            var t = t
-            t.scanned = true
+        func n(_ s: String?) -> String? { s?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty }
+        for i in tracks.indices {
+            guard let r = results[tracks[i].id] else { continue }
+            tracks[i].scanned = true
             if let tags = r {
-                func n(_ s: String?) -> String? { s?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty }
-                t.title = n(tags.title); t.artist = n(tags.artist); t.album = n(tags.album)
-                t.albumArtist = n(tags.albumArtist); t.genre = n(tags.genre)
-                t.track = tags.track; t.disc = tags.disc
-                if let art = tags.art { artToSave.append((t.albumKey, art)) }
+                tracks[i].title = n(tags.title); tracks[i].artist = n(tags.artist); tracks[i].album = n(tags.album)
+                tracks[i].albumArtist = n(tags.albumArtist); tracks[i].genre = n(tags.genre)
+                tracks[i].track = tags.track; tracks[i].disc = tags.disc
             }
-            return t
         }
-        for (key, data) in artToSave where !ArtStore.shared.has(key) { ArtStore.shared.store(data, for: key) }
-        rebuild()
+        await rebuildAsync()
     }
 
     private func fillFolderArt() async {
         for album in albums where !ArtStore.shared.has(album.id) {
             guard let parent = album.tracks.first?.parent, let img = covers[parent] else { continue }
             if let data = try? await Drive.get(Drive.mediaURL(img)) {
-                ArtStore.shared.store(data, for: album.id)
+                let key = album.id
+                await Task.detached(priority: .utility) { ArtStore.shared.store(data, for: key) }.value
                 revision += 1
             }
         }
