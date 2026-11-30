@@ -115,27 +115,18 @@ final class Player: ObservableObject {
         position = 0; duration = 0; error = nil
         let t = queue[i]
         loadToken += 1
-        let token = loadToken
         updateNowPlaying()
         if let local = Downloads.shared.localURL(t) {
             start(AVPlayerItem(url: local), autoplay: autoplay)
             return
         }
-        loading = true
-        Task {
-            do {
-                let bearer = try await Auth.shared.token()
-                guard token == self.loadToken else { return }
-                let asset = AVURLAsset(url: Drive.mediaURL(t.id),
-                                       options: ["AVURLAssetHTTPHeaderFieldsKey": ["Authorization": "Bearer \(bearer)"]])
-                self.start(AVPlayerItem(asset: asset), autoplay: autoplay)
-            } catch {
-                guard token == self.loadToken else { return }
-                self.loading = false
-                self.error = "Offline — this song is not downloaded."
-                self.setPlaying(false)
-            }
+        guard Auth.shared.isSignedIn else {
+            error = "Offline — this song is not downloaded."
+            setPlaying(false)
+            return
         }
+        loading = true
+        start(AVPlayerItem(asset: DriveResourceLoader.shared.asset(for: t)), autoplay: autoplay)
     }
 
     private func start(_ item: AVPlayerItem, autoplay: Bool) {
@@ -153,7 +144,9 @@ final class Player: ObservableObject {
                     self.updateNowPlaying()
                 } else if it.status == .failed {
                     self.loading = false
-                    self.error = it.error?.localizedDescription ?? "Can't play this file."
+                    let e = it.error as NSError?
+                    let offline = (e?.underlyingErrors ?? []).contains { ($0 as NSError).domain == NSURLErrorDomain } || e?.domain == NSURLErrorDomain
+                    self.error = offline ? "Can't reach Google Drive — check the connection." : "Can't play this file (\(self.current.map { $0.ext.isEmpty ? $0.mime : $0.ext.uppercased() } ?? ""))."
                     self.setPlaying(false)
                 }
             }
