@@ -56,6 +56,7 @@ final class Nav: ObservableObject {
         for (k, v) in dl.active { h.combine(k); h.combine(Int(v * 10)) }
         h.combine(player.current?.id); h.combine(settingsRev); h.combine(player.shuffle); h.combine(player.repeatMode)
         h.combine(player.loopA != nil); h.combine(player.rate)
+        h.combine(ChordStore.shared.chart.count)
         h.combine(Auth.shared.isSignedIn)
         return h.finalize()
     }
@@ -355,6 +356,10 @@ final class Nav: ObservableObject {
             let savedHere = t.filter { self.dl.saved.contains($0.id) }
             var r: [Row] = []
             if nowPlaying {
+                if ChordStore.shared.enabled {
+                    r.append(Row(id: "ochart", text: "Chord Chart", detail: "\(ChordStore.shared.chart.count)", chevron: true,
+                                 action: { [self] in self.push(self.chordChartPage()) }))
+                }
                 if self.player.loopA != nil {
                     r.append(Row(id: "oclearab", text: "Clear A-B Loop", action: { [self] in self.player.clearLoop(); self.pop() }))
                 }
@@ -402,6 +407,9 @@ final class Nav: ObservableObject {
                 Row(id: "shuf", text: "Shuffle", detail: player.shuffle ? "On" : "Off", action: { [self] in self.player.shuffle.toggle() }),
                 Row(id: "rep", text: "Repeat", detail: repeatNames[player.repeatMode], action: { [self] in self.player.repeatMode = (self.player.repeatMode + 1) % 3 }),
                 Row(id: "click", text: "Clicker", detail: fb.clicker ? "On" : "Off", action: { [self] in fb.clicker.toggle(); self.settingsRev += 1 }),
+                Row(id: "chords", text: "Chord Analysis", detail: ChordStore.shared.enabled ? "On" : "Off", action: { [self] in
+                    ChordStore.shared.enabled.toggle(); self.settingsRev += 1
+                    self.flash(ChordStore.shared.enabled ? "Chord analysis on from the next song" : "Chord analysis off") }),
                 Row(id: "hapt", text: "Haptics", detail: fb.haptics ? "On" : "Off", action: { [self] in fb.haptics.toggle(); self.settingsRev += 1 }),
             ]
             if !dl.saved.isEmpty {
@@ -465,6 +473,25 @@ final class Nav: ObservableObject {
         stack = [rootPage()]
         forward = false
         flash("Music folder: \(name ?? "All of My Drive")")
+    }
+
+    // MARK: chord chart
+
+    private func chordChartPage() -> Page {
+        Page(title: "Chord Chart") { [self] in
+            let chart = ChordStore.shared.chart
+            func fmt(_ t: Double) -> String { let i = Int(t); return "\(i / 60):" + String(format: "%02d", i % 60) }
+            var r = chart.enumerated().map { i, e in
+                Row(id: "c\(i)", text: e.chord, detail: fmt(e.time), action: { [self] in
+                    self.player.seek(to: e.time); self.pop() })
+            }
+            if r.isEmpty { r.append(Row(id: "cempty", text: "Chords appear here as the song plays", dim: true)) }
+            else {
+                r.append(Row(id: "cclear", text: "Clear Chord Chart", action: { [self] in
+                    ChordStore.shared.clearChart(); self.settingsRev += 1; self.pop() }))
+            }
+            return r
+        }
     }
 
     // MARK: folder on this iPhone

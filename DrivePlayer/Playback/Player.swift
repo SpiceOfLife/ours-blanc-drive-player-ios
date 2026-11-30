@@ -101,6 +101,7 @@ final class Player: ObservableObject {
     func seek(to s: Double) {
         let s = max(0, min(s, max(0, duration - 0.5)))
         position = s
+        ChordStore.shared.didSeek()
         player.seek(to: CMTime(seconds: s, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
         updateNowPlaying()
     }
@@ -122,6 +123,7 @@ final class Player: ObservableObject {
             try? await Task.sleep(nanoseconds: 220_000_000)
             guard let self, !Task.isCancelled else { return }
             let target = self.position
+            ChordStore.shared.didSeek()
             await self.player.seek(to: CMTime(seconds: target, preferredTimescale: 600),
                                    toleranceBefore: CMTime(seconds: 0.1, preferredTimescale: 600), toleranceAfter: .zero)
             if !Task.isCancelled { self.scrubbing = false; self.updateNowPlaying() }
@@ -192,6 +194,7 @@ final class Player: ObservableObject {
         index = i
         position = 0; duration = 0; error = nil
         loopA = nil; loopB = nil; armLoop()
+        ChordStore.shared.trackChanged(queue[i].id)
         let t = queue[i]
         loadToken += 1
         updateNowPlaying()
@@ -217,6 +220,7 @@ final class Player: ObservableObject {
             Task { @MainActor in
                 guard let self else { return }
                 if it.status == .readyToPlay {
+                    if it.audioMix == nil { ChordStore.shared.attach(to: it) }
                     self.loading = false
                     let d = it.duration.seconds
                     if d.isFinite { self.duration = d }

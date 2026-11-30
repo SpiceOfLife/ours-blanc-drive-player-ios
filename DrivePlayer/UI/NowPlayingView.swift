@@ -4,6 +4,7 @@ struct NowPlayingView: View {
     @ObservedObject var nav: Nav
     @ObservedObject var player = Player.shared
     @ObservedObject var volume = Volume.shared
+    @ObservedObject var chords = ChordStore.shared
     let u: Unit
 
     var body: some View {
@@ -24,6 +25,17 @@ struct NowPlayingView: View {
                             Text(t.displayTitle).font(.system(size: u(16), weight: .semibold)).foregroundStyle(.white).lineLimit(2)
                             Text(t.displayArtist).font(.system(size: u(13))).foregroundStyle(Theme.label2).lineLimit(1)
                             Text(albumTitle(t)).font(.system(size: u(13))).foregroundStyle(Theme.label2).lineLimit(1)
+                            if chords.enabled, !player.loading, player.error == nil {
+                                HStack(alignment: .firstTextBaseline, spacing: u(6)) {
+                                    Text(chords.chord ?? (player.isPlaying ? "…" : (chords.chartChord(at: player.position) ?? "—")))
+                                        .font(.system(size: u(22), weight: .semibold, design: .rounded))
+                                        .foregroundStyle(Theme.orange).lineLimit(1).minimumScaleFactor(0.6)
+                                    if let k = chords.key {
+                                        Text("Key \(k)").font(.system(size: u(10))).foregroundStyle(Theme.label3).lineLimit(1)
+                                    }
+                                }
+                                .padding(.top, u(4))
+                            }
                             if player.loading {
                                 Text("Loading…").font(.system(size: u(11))).foregroundStyle(Theme.label3).padding(.top, u(4))
                             } else if let e = player.error {
