@@ -35,7 +35,8 @@ jobs:
           set -o pipefail
           xcodebuild -project DrivePlayer.xcodeproj -scheme DrivePlayer \
             -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' \
-            -configuration Debug CODE_SIGNING_ALLOWED=NO -skipPackagePluginValidation -skipMacroValidation -derivedDataPath build build | tail -n 80
+            -configuration Debug CODE_SIGNING_ALLOWED=NO -skipPackagePluginValidation -skipMacroValidation -derivedDataPath build build > build.log 2>&1 || { grep -E "error:|fatal" build.log | sort -u | head -40 | while IFS= read -r l; do echo "::error::$l"; done; tail -n 60 build.log; exit 1; }
+          tail -n 20 build.log
 
       - name: Screenshot in the Simulator
         run: |
