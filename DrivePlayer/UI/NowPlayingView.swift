@@ -53,49 +53,96 @@ struct NowPlayingView: View {
         Library.shared.albums.first { $0.id == t.albumKey }?.title ?? t.album ?? ""
     }
 
-    private enum Show { case progress, volume, scrub }
+    private enum Show { case progress, volume, scrub, speed, loop }
     private var show: Show {
-        if nav.nowPlayingMode == 1 { return .scrub }
-        return Date() < nav.volumeShownUntil ? .volume : .progress
+        switch nav.nowPlayingMode {
+        case 1: return .scrub
+        case 2: return .speed
+        case 3: return .loop
+        default: return Date() < nav.volumeShownUntil ? .volume : .progress
+        }
     }
+
+    private var pct: String { "\(Int((player.rate * 100).rounded()))%" }
 
     private var label: String {
         switch show {
-        case .progress: return "\(player.index + 1) of \(player.queue.count)"
+        case .progress:
+            var parts = ["\(player.index + 1) of \(player.queue.count)"]
+            if player.rate != 1 { parts.append(pct) }
+            if player.loopActive { parts.append("A-B") }
+            return parts.joined(separator: "  ·  ")
         case .volume: return "Volume"
         case .scrub: return "Scrubbing"
+        case .speed: return "Speed  \(pct)"
+        case .loop:
+            if player.loopActive { return "A-B Loop  ·  turn to fine-tune B" }
+            if player.loopA != nil { return "⏭ Set B  ·  turn to fine-tune A" }
+            return "⏮ Set A   ⏭ Set B"
         }
     }
 
     @ViewBuilder private var bar: some View {
         let h = u(5)
         let s = show
-        let frac: CGFloat = s == .volume ? CGFloat(volume.level)
-            : CGFloat(player.duration > 0 ? min(1, max(0, player.position / player.duration)) : 0)
-        HStack(spacing: u(8)) {
-            if s == .volume {
-                Image(systemName: "speaker.fill").font(.system(size: u(9))).foregroundStyle(Theme.label2).frame(width: u(34))
-            } else {
-                Text(fmt(player.position)).font(.system(size: u(11)).monospacedDigit()).foregroundStyle(Theme.label2).frame(width: u(34))
+        let dur = max(player.duration, 0.001)
+        let frac: CGFloat = {
+            switch s {
+            case .volume: return CGFloat(volume.level)
+            case .speed: return CGFloat((player.rate - 0.25) / 1.75)
+            default: return CGFloat(player.duration > 0 ? min(1, max(0, player.position / dur)) : 0)
             }
+        }()
+        HStack(spacing: u(8)) {
+            Group {
+                switch s {
+                case .volume: Image(systemName: "speaker.fill").font(.system(size: u(9)))
+                case .speed: Image(systemName: "tortoise.fill").font(.system(size: u(9)))
+                default: Text(fmt(player.position)).font(.system(size: u(11)).monospacedDigit())
+                }
+            }
+            .foregroundStyle(Theme.label2).frame(width: u(34))
             GeometryReader { g in
+                let w = g.size.width
                 ZStack(alignment: .leading) {
                     Capsule().fill(Theme.fill)
-                    Capsule().fill(s == .scrub ? Theme.orange : Theme.blue).frame(width: max(h, g.size.width * frac))
-                    if s == .scrub {
-                        Circle().fill(.white).frame(width: u(9), height: u(9)).offset(x: g.size.width * frac - u(4.5))
+                    if s != .speed, s != .volume, let a = player.loopA {
+                        let b = player.loopB ?? player.position
+                        Rectangle().fill(Theme.green.opacity(0.35))
+                            .frame(width: max(1, w * CGFloat(max(0, b - a) / dur)), height: h)
+                            .offset(x: w * CGFloat(a / dur))
+                    }
+                    Capsule().fill(s == .scrub ? Theme.orange : (s == .loop ? Theme.green : Theme.blue))
+                        .frame(width: max(h, w * frac))
+                        .opacity(s == .loop ? 0.0 : 1)
+                    if s == .scrub || s == .loop {
+                        Circle().fill(.white).frame(width: u(9), height: u(9)).offset(x: w * frac - u(4.5))
+                    }
+                    if s == .speed { // 100 % tick
+                        Rectangle().fill(Theme.label2).frame(width: 1, height: u(9)).offset(x: w * CGFloat(0.75 / 1.75))
+                    }
+                    if s != .speed, s != .volume {
+                        if let a = player.loopA { marker("A", x: w * CGFloat(a / dur)) }
+                        if let b = player.loopB { marker("B", x: w * CGFloat(b / dur)) }
                     }
                 }
                 .frame(height: h).frame(maxHeight: .infinity)
             }
-            .frame(height: u(10))
-            if s == .volume {
-                Image(systemName: "speaker.wave.3.fill").font(.system(size: u(9))).foregroundStyle(Theme.label2).frame(width: u(34))
-            } else {
-                Text("-" + fmt(max(0, player.duration - player.position))).font(.system(size: u(11)).monospacedDigit())
-                    .foregroundStyle(Theme.label2).frame(width: u(34))
+            .frame(height: u(18))
+            Group {
+                switch s {
+                case .volume: Image(systemName: "speaker.wave.3.fill").font(.system(size: u(9)))
+                case .speed: Image(systemName: "hare.fill").font(.system(size: u(9)))
+                default: Text("-" + fmt(max(0, player.duration - player.position))).font(.system(size: u(11)).monospacedDigit())
+                }
             }
+            .foregroundStyle(Theme.label2).frame(width: u(34))
         }
+    }
+
+    private func marker(_ s: String, x: CGFloat) -> some View {
+        Text(s).font(.system(size: u(8), weight: .bold)).foregroundStyle(Theme.green)
+            .frame(width: u(12)).offset(x: x - u(6), y: -u(9))
     }
 
     private func fmt(_ s: Double) -> String {

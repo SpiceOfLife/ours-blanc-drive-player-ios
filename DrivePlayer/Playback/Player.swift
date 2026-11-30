@@ -17,6 +17,12 @@ final class Player: ObservableObject {
     @Published var shuffle = UserDefaults.standard.bool(forKey: "shuffle") { didSet { UserDefaults.standard.set(shuffle, forKey: "shuffle") } }
     @Published var repeatMode = UserDefaults.standard.integer(forKey: "repeat") { didSet { UserDefaults.standard.set(repeatMode, forKey: "repeat") } } // 0 off, 1 one, 2 all
     @Published private(set) var error: String?
+    /// Playback speed (pitch is kept). 0.25 … 2.0
+    @Published private(set) var rate: Float = 1.0
+    /// A-B loop points in seconds.
+    @Published private(set) var loopA: Double?
+    @Published private(set) var loopB: Double?
+    var loopActive: Bool { loopA != nil && loopB != nil }
 
     var current: Track? { queue.indices.contains(index) ? queue[index] : nil }
 
@@ -25,6 +31,7 @@ final class Player: ObservableObject {
     private var endObserver: NSObjectProtocol?
     private var statusObservation: NSKeyValueObservation?
     private var loadToken = 0
+    private var boundaryObserver: Any?
 
     init() {
         player.automaticallyWaitsToMinimizeStalling = true
@@ -107,12 +114,63 @@ final class Player: ObservableObject {
         MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
     }
 
+    // MARK: ear-copy tools
+
+    func setRate(_ r: Float) {
+        let v = (max(0.25, min(2.0, r)) * 20).rounded() / 20 // 5 % steps
+        rate = v
+        player.defaultRate = v
+        if isPlaying { player.rate = v }
+        updateNowPlaying()
+    }
+
+    func setA() {
+        guard current != nil else { return }
+        loopA = position
+        if let b = loopB, b <= position + 0.2 { loopB = nil }
+        armLoop()
+    }
+
+    func setB() {
+        guard current != nil else { return }
+        let a = loopA ?? 0
+        guard position > a + 0.2 else { return }
+        loopA = a
+        loopB = position
+        armLoop()
+        seek(to: a)
+    }
+
+    /// Fine-tunes the loop end (or start, while only A is set) by 0.1 s per step.
+    func nudgeLoop(_ steps: Int) {
+        let d = Double(steps) * 0.1
+        if let b = loopB, let a = loopA {
+            loopB = min(max(a + 0.2, b + d), max(a + 0.2, duration))
+        } else if let a = loopA {
+            loopA = max(0, min(a + d, max(0, duration - 0.5)))
+            seek(to: loopA!)
+        }
+        armLoop()
+    }
+
+    func clearLoop() { loopA = nil; loopB = nil; armLoop() }
+
+    private func armLoop() {
+        if let o = boundaryObserver { player.removeTimeObserver(o); boundaryObserver = nil }
+        guard let a = loopA, let b = loopB, b > a else { return }
+        boundaryObserver = player.addBoundaryTimeObserver(forTimes: [NSValue(time: CMTime(seconds: b, preferredTimescale: 600))],
+                                                          queue: .main) { [weak self] in
+            MainActor.assumeIsolated { self?.seek(to: a) }
+        }
+    }
+
     // MARK: loading
 
     private func load(_ i: Int, autoplay: Bool) {
         guard queue.indices.contains(i) else { return }
         index = i
         position = 0; duration = 0; error = nil
+        loopA = nil; loopB = nil; armLoop()
         let t = queue[i]
         loadToken += 1
         updateNowPlaying()
@@ -151,6 +209,7 @@ final class Player: ObservableObject {
                 }
             }
         }
+        item.audioTimePitchAlgorithm = .spectral
         player.replaceCurrentItem(with: item)
         if autoplay {
             try? AVAudioSession.sharedInstance().setActive(true)
@@ -172,6 +231,7 @@ final class Player: ObservableObject {
     private func tick(_ t: CMTime) {
         guard !loading else { return }
         position = t.seconds.isFinite ? t.seconds : 0
+        if let a = loopA, let b = loopB, isPlaying, position > b + 0.3 || position < a - 0.3 { seek(to: a) }
         if duration == 0, let d = player.currentItem?.duration.seconds, d.isFinite { duration = d; updateNowPlaying() }
     }
 
@@ -207,7 +267,7 @@ final class Player: ObservableObject {
             MPMediaItemPropertyAlbumTitle: album?.title ?? t.album ?? "",
             MPNowPlayingInfoPropertyElapsedPlaybackTime: position,
             MPMediaItemPropertyPlaybackDuration: duration,
-            MPNowPlayingInfoPropertyPlaybackRate: isPlaying ? 1.0 : 0.0,
+            MPNowPlayingInfoPropertyPlaybackRate: isPlaying ? Double(rate) : 0.0,
             MPNowPlayingInfoPropertyPlaybackQueueIndex: index,
             MPNowPlayingInfoPropertyPlaybackQueueCount: queue.count,
         ]

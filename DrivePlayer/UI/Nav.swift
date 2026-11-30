@@ -31,7 +31,7 @@ struct Page: Identifiable {
 final class Nav: ObservableObject {
     @Published private(set) var stack: [Page] = []
     @Published private(set) var forward = true
-    @Published var nowPlayingMode = 0 // 0 volume, 1 scrub
+    @Published var nowPlayingMode = 0 // 0 volume, 1 scrub, 2 speed, 3 A-B loop
     @Published var banner: String?
     @Published var volumeShownUntil = Date.distantPast
     @Published private(set) var settingsRev = 0
@@ -55,6 +55,7 @@ final class Nav: ObservableObject {
         h.combine(dl.saved.count); h.combine(dl.queue.count)
         for (k, v) in dl.active { h.combine(k); h.combine(Int(v * 10)) }
         h.combine(player.current?.id); h.combine(settingsRev); h.combine(player.shuffle); h.combine(player.repeatMode)
+        h.combine(player.loopA != nil); h.combine(player.rate)
         h.combine(Auth.shared.isSignedIn)
         return h.finalize()
     }
@@ -115,7 +116,12 @@ final class Nav: ObservableObject {
         guard steps != 0 else { return }
         if current.kind == .nowPlaying {
             Feedback.shared.tick()
-            if nowPlayingMode == 0 { Volume.shared.step(steps); volumeShownUntil = Date().addingTimeInterval(1.5) } else { player.seek(by: Double(steps) * 2) }
+            switch nowPlayingMode {
+            case 0: Volume.shared.step(steps); volumeShownUntil = Date().addingTimeInterval(1.5)
+            case 1: player.seek(by: Double(steps) * 2)
+            case 2: player.setRate(player.rate + Float(steps) * 0.05)
+            default: player.nudgeLoop(steps)
+            }
             return
         }
         var p = current
@@ -132,7 +138,7 @@ final class Nav: ObservableObject {
 
     func select() {
         Feedback.shared.click()
-        if current.kind == .nowPlaying { nowPlayingMode = (nowPlayingMode + 1) % 2; return }
+        if current.kind == .nowPlaying { nowPlayingMode = (nowPlayingMode + 1) % 4; return }
         let r = rows(current)
         guard r.indices.contains(current.sel) else { return }
         r[current.sel].action?()
@@ -141,7 +147,7 @@ final class Nav: ObservableObject {
     func holdCenter() {
         Feedback.shared.click()
         if current.kind == .nowPlaying {
-            if let t = player.current { push(optionsPage(title: t.displayTitle, tracks: { [t] })) }
+            if let t = player.current { push(optionsPage(title: t.displayTitle, tracks: { [t] }, nowPlaying: true)) }
             return
         }
         let r = rows(current)
@@ -156,9 +162,10 @@ final class Nav: ObservableObject {
         if player.current == nil { return }
         player.toggle()
     }
-    func nextTrack() { Feedback.shared.click(); player.next() }
-    func previousTrack() { Feedback.shared.click(); player.previous() }
-    func seekHold(_ dir: Int) { player.seek(by: Double(dir) * 5) }
+    private var abMode: Bool { current.kind == .nowPlaying && nowPlayingMode == 3 }
+    func nextTrack() { Feedback.shared.click(); if abMode { player.setB() } else { player.next() } }
+    func previousTrack() { Feedback.shared.click(); if abMode { player.setA() } else { player.previous() } }
+    func seekHold(_ dir: Int) { if !abMode { player.seek(by: Double(dir) * 5) } }
 
     // MARK: actions
 
@@ -337,11 +344,21 @@ final class Nav: ObservableObject {
         }
     }
 
-    private func optionsPage(title: String, tracks: @escaping () -> [Track]) -> Page {
+    private func optionsPage(title: String, tracks: @escaping () -> [Track], nowPlaying: Bool = false) -> Page {
         Page(title: title) { [self] in
             let t = tracks()
             let notSaved = t.filter { !self.dl.saved.contains($0.id) }
-            var r = [
+            var r: [Row] = []
+            if nowPlaying {
+                if self.player.loopA != nil {
+                    r.append(Row(id: "oclearab", text: "Clear A-B Loop", action: { [self] in self.player.clearLoop(); self.pop() }))
+                }
+                if self.player.rate != 1 {
+                    r.append(Row(id: "orate", text: "Reset Speed", detail: "\(Int((self.player.rate * 100).rounded()))%",
+                                 action: { [self] in self.player.setRate(1); self.pop() }))
+                }
+            }
+            r += [
                 Row(id: "oplay", text: "Play", action: { [self] in self.pop(); self.play(t) }),
                 Row(id: "oshuffle", text: "Shuffle", action: { [self] in self.pop(); self.play(t, shuffled: true) }),
                 Row(id: "ootg", text: "Add to On-The-Go", action: { [self] in
