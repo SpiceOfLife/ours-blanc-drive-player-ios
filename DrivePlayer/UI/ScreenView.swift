@@ -22,11 +22,10 @@ struct ScreenView: View {
                 .frame(width: geo.size.width, height: geo.size.height)
                 .clipped()
             }
-        }
-        .background(Color.black)
-        .overlay(alignment: .bottom) {
+            // below the list (not on top of it), so it never covers a row
             if nav.stack.count == 1 { LibraryStatusBar(u: u) }
         }
+        .background(Color.black)
         .overlay(alignment: .bottom) {
             if let b = nav.banner {
                 Text(b).font(.system(size: u(12), weight: .medium)).foregroundStyle(.white)
